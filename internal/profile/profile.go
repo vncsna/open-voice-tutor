@@ -1,0 +1,194 @@
+// Package profile defines the data-driven tutoring personas used by
+// voice-tutor. A profile controls the system prompt, models, voice, whether a
+// screenshot is captured, and a few optional generation parameters.
+package profile
+
+import (
+	"fmt"
+	"strings"
+)
+
+const (
+	// DefaultID is the profile used when --profile is not provided.
+	DefaultID = "system-design"
+
+	// DefaultModel is the default vision-capable LLM.
+	DefaultModel = "qwen/qwen3-vl-235b-a22b-instruct"
+	// DefaultSTTModel is the default speech-to-text model.
+	DefaultSTTModel = "openai/whisper-large-v3"
+	// DefaultTTSModel is the default text-to-speech model.
+	DefaultTTSModel = "qwen/qwen-audio-3.1-tts-next"
+	// DefaultVoice is used when a profile omits voice.
+	DefaultVoice = "Patient, calm, encouraging tutor with clear articulation and a natural conversational pace."
+
+	// DefaultMaxTokens keeps spoken replies short unless a profile overrides it.
+	DefaultMaxTokens = 300
+	// DefaultTemperature is the default sampling temperature.
+	DefaultTemperature = 0.4
+
+	// PromptDrivenTTSModel is the Qwen TTS model that takes speaker and tone
+	// directions inside the input text instead of a fixed voice identifier.
+	PromptDrivenTTSModel = "qwen/qwen-audio-3.1-tts-next"
+)
+
+// Profile is a single tutoring persona. Fields are intentionally generic so
+// the engine is not tied to any particular subject.
+type Profile struct {
+	// ID is the identifier used to look up the profile and name transcript
+	// files. It is derived from the profile file name and is never read from
+	// the file itself.
+	ID string `json:"-" yaml:"-"`
+
+	// Source describes where the profile came from (built-in or a file path).
+	Source string `json:"-" yaml:"-"`
+
+	Name        string `json:"name" yaml:"name"`
+	Description string `json:"description" yaml:"description"`
+
+	SystemPrompt string `json:"system_prompt" yaml:"system_prompt"`
+
+	Model    string `json:"model" yaml:"model"`
+	STTModel string `json:"stt_model" yaml:"stt_model"`
+	TTSModel string `json:"tts_model" yaml:"tts_model"`
+
+	// Voice is a provider voice identifier for fixed-voice TTS models or a
+	// natural-language speaker/tone prompt for prompt-driven models such as
+	// qwen/qwen-audio-3.1-tts-next.
+	Voice string `json:"voice" yaml:"voice"`
+
+	CaptureScreen bool `json:"capture_screen" yaml:"capture_screen"`
+
+	// Optional generation/API controls.
+	ReasoningEffort string   `json:"reasoning_effort,omitempty" yaml:"reasoning_effort,omitempty"`
+	MaxTokens       int      `json:"max_tokens,omitempty" yaml:"max_tokens,omitempty"`
+	Temperature     *float64 `json:"temperature,omitempty" yaml:"temperature,omitempty"`
+
+	// TTSInstructions is sent as the delivery-instructions field for
+	// fixed-voice models that support it. Prompt-driven models fold it into
+	// the style prompt inside the input text.
+	TTSInstructions string `json:"tts_instructions,omitempty" yaml:"tts_instructions,omitempty"`
+
+	// TTSPromptDriven overrides automatic detection of prompt-driven TTS
+	// models when set.
+	TTSPromptDriven *bool `json:"tts_prompt_driven,omitempty" yaml:"tts_prompt_driven,omitempty"`
+
+	// Optional speech-to-text hints passed to /audio/transcriptions.
+	STTLanguage string `json:"stt_language,omitempty" yaml:"stt_language,omitempty"`
+	STTPrompt   string `json:"stt_prompt,omitempty" yaml:"stt_prompt,omitempty"`
+}
+
+// Normalize trims strings and fills defaults for omitted fields.
+func (p *Profile) Normalize() {
+	p.ID = strings.TrimSpace(p.ID)
+	p.Name = strings.TrimSpace(p.Name)
+	p.Description = strings.TrimSpace(p.Description)
+	p.SystemPrompt = strings.TrimSpace(p.SystemPrompt)
+	p.Model = strings.TrimSpace(p.Model)
+	p.STTModel = strings.TrimSpace(p.STTModel)
+	p.TTSModel = strings.TrimSpace(p.TTSModel)
+	p.Voice = strings.TrimSpace(p.Voice)
+	p.ReasoningEffort = NormalizeReasoningEffort(p.ReasoningEffort)
+	p.TTSInstructions = strings.TrimSpace(p.TTSInstructions)
+	p.STTLanguage = strings.TrimSpace(p.STTLanguage)
+	p.STTPrompt = strings.TrimSpace(p.STTPrompt)
+
+	if p.Model == "" {
+		p.Model = DefaultModel
+	}
+	if p.STTModel == "" {
+		p.STTModel = DefaultSTTModel
+	}
+	if p.TTSModel == "" {
+		p.TTSModel = DefaultTTSModel
+	}
+	if p.Voice == "" {
+		p.Voice = DefaultVoice
+	}
+	if p.MaxTokens == 0 {
+		p.MaxTokens = DefaultMaxTokens
+	}
+	if p.Temperature == nil {
+		t := DefaultTemperature
+		p.Temperature = &t
+	}
+}
+
+// Validate checks the profile after Normalize has been applied.
+func (p Profile) Validate() error {
+	if p.Name == "" {
+		return fmt.Errorf("profile name is required")
+	}
+	if p.SystemPrompt == "" {
+		return fmt.Errorf("system_prompt is required")
+	}
+	if p.Model == "" {
+		return fmt.Errorf("model must not be empty")
+	}
+	if p.STTModel == "" {
+		return fmt.Errorf("stt_model must not be empty")
+	}
+	if p.TTSModel == "" {
+		return fmt.Errorf("tts_model must not be empty")
+	}
+	if p.MaxTokens < 0 {
+		return fmt.Errorf("max_tokens must be positive")
+	}
+	if p.Temperature != nil && (*p.Temperature < 0 || *p.Temperature > 2) {
+		return fmt.Errorf("temperature must be between 0 and 2")
+	}
+	if p.ReasoningEffort != "" && !ValidReasoningEffort(p.ReasoningEffort) {
+		return fmt.Errorf("invalid reasoning_effort %q (use none, minimal, low, medium, high, xhigh, or max)", p.ReasoningEffort)
+	}
+	return nil
+}
+
+// DisplayName returns a printable name, falling back to the ID.
+func (p Profile) DisplayName() string {
+	if p.Name != "" {
+		return p.Name
+	}
+	return p.ID
+}
+
+// EffectiveTemperature returns the configured temperature or the default.
+func (p Profile) EffectiveTemperature() float64 {
+	if p.Temperature == nil {
+		return DefaultTemperature
+	}
+	return *p.Temperature
+}
+
+// PromptDrivenTTS reports whether the voice field should be interpreted as a
+// speaker/tone prompt embedded in the TTS input instead of a voice identifier.
+func (p Profile) PromptDrivenTTS() bool {
+	if p.TTSPromptDriven != nil {
+		return *p.TTSPromptDriven
+	}
+	id := strings.ToLower(strings.TrimSpace(p.TTSModel))
+	return id == PromptDrivenTTSModel || strings.HasPrefix(id, PromptDrivenTTSModel+":")
+}
+
+// NormalizeReasoningEffort canonicalizes aliases. "off", "disabled", and
+// "false" become "none"; an empty value means "omit reasoning settings".
+func NormalizeReasoningEffort(v string) string {
+	v = strings.ToLower(strings.TrimSpace(v))
+	switch v {
+	case "", "default":
+		return ""
+	case "off", "disabled", "false", "no", "none":
+		return "none"
+	default:
+		return v
+	}
+}
+
+// ValidReasoningEffort reports whether v is a reasoning effort value accepted
+// by the OpenRouter chat completions API.
+func ValidReasoningEffort(v string) bool {
+	switch v {
+	case "none", "minimal", "low", "medium", "high", "xhigh", "max":
+		return true
+	default:
+		return false
+	}
+}
