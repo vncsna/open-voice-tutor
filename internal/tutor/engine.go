@@ -1,0 +1,419 @@
+// Package tutor contains the profile-driven conversation engine. It records a
+// spoken turn, optionally captures the screen, transcribes the audio, asks the
+// configured vision LLM, speaks the reply, and saves a Markdown transcript on
+// exit.
+package tutor
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/vncsna/open-voice-tutor/internal/media"
+	"github.com/vncsna/open-voice-tutor/internal/openrouter"
+	"github.com/vncsna/open-voice-tutor/internal/profile"
+)
+
+const (
+	// maxImageBytes mirrors the practical request limit for a screenshot
+	// attached as a base64 data URI.
+	maxImageBytes = 20 << 20
+)
+
+// AI is the subset of the OpenRouter client used by the engine.
+type AI interface {
+	Transcribe(ctx context.Context, in openrouter.TranscriptionRequest) (string, error)
+	Chat(ctx context.Context, in openrouter.ChatRequest) (string, error)
+	Speak(ctx context.Context, in openrouter.SpeechRequest) ([]byte, error)
+}
+
+// Turn is one completed or attempted exchange. A user message is recorded as
+// soon as it is transcribed, so an interrupted tutor reply is still preserved
+// in the saved transcript.
+type Turn struct {
+	At              time.Time
+	User            string
+	Assistant       string
+	ScreenRequested bool
+	ScreenAttached  bool
+	Err             string
+}
+
+// Options configures the engine. Client and Profile are required; everything
+// else has a sensible default.
+type Options struct {
+	Profile  profile.Profile
+	Client   AI
+	Recorder media.Recorder
+	Player   media.Player
+	Capturer media.Capturer
+
+	Stdin  io.Reader
+	Stdout io.Writer
+	Stderr io.Writer
+
+	// ScreenshotTool and ScreenshotTarget are only used for display; the
+	// Capturer already carries the effective values.
+	ScreenshotTool   string
+	ScreenshotTarget string
+
+	// TranscriptDir is where the timestamped Markdown transcript is written.
+	// Empty means the current directory.
+	TranscriptDir string
+
+	// TempRoot is the parent for per-turn temporary files. Empty means the
+	// operating system's default temp directory.
+	TempRoot string
+
+	// Now can be replaced in tests.
+	Now func() time.Time
+}
+
+// Engine runs the push-to-talk loop.
+type Engine struct {
+	opts Options
+
+	turns   []Turn
+	history []openrouter.ChatMessage // text-only prior turns
+	lines   <-chan string
+
+	started time.Time
+	ended   time.Time
+}
+
+// New validates and fills options, then returns an engine.
+func New(opts Options) (*Engine, error) {
+	if opts.Client == nil {
+		return nil, errors.New("tutor engine requires a client")
+	}
+	if opts.Recorder == nil {
+		return nil, errors.New("tutor engine requires a recorder")
+	}
+	if opts.Player == nil {
+		return nil, errors.New("tutor engine requires a player")
+	}
+	if opts.Capturer == nil {
+		return nil, errors.New("tutor engine requires a screen capturer")
+	}
+	if opts.Stdin == nil {
+		opts.Stdin = os.Stdin
+	}
+	if opts.Stdout == nil {
+		opts.Stdout = os.Stdout
+	}
+	if opts.Stderr == nil {
+		opts.Stderr = os.Stderr
+	}
+	if opts.Now == nil {
+		opts.Now = time.Now
+	}
+	if opts.ScreenshotTool == "" {
+		opts.ScreenshotTool = media.ToolAuto
+	}
+	if opts.ScreenshotTarget == "" {
+		opts.ScreenshotTarget = media.TargetScreen
+	}
+	if opts.TranscriptDir == "" {
+		opts.TranscriptDir = "."
+	}
+	return &Engine{opts: opts}, nil
+}
+
+// Run executes the conversation loop until stdin reaches EOF or ctx is
+// canceled (Ctrl+C). It always attempts to save the transcript before
+// returning.
+func (e *Engine) Run(ctx context.Context) error {
+	e.started = e.opts.Now()
+	e.printBanner()
+	e.lines = pumpLines(ctx, e.opts.Stdin)
+
+	for {
+		if ctx.Err() != nil {
+			break
+		}
+		e.printf("Press Enter to speak (Ctrl+C to exit)… ")
+		if _, ok := e.nextLine(ctx); !ok {
+			e.printf("\n")
+			break
+		}
+		// The terminal echoes the user's Enter; add a newline for piped input
+		// and to visually separate the prompt from the recording notice.
+		e.printf("\n")
+		if ctx.Err() != nil {
+			break
+		}
+		e.handleTurn(ctx)
+		if ctx.Err() != nil {
+			break
+		}
+	}
+
+	e.ended = e.opts.Now()
+	path, err := e.SaveTranscript()
+	if err != nil {
+		return fmt.Errorf("save transcript: %w", err)
+	}
+	e.printf("\nTranscript saved to %s\n", path)
+	return nil
+}
+
+func (e *Engine) printBanner() {
+	p := e.opts.Profile
+	e.printf("Voice Tutor — %s\n", p.DisplayName())
+	e.printf("Profile: %s | LLM: %s | STT: %s | TTS: %s\n", p.ID, p.Model, p.STTModel, p.TTSModel)
+	if p.CaptureScreen {
+		e.printf("Screen context: on (%s, target: %s)\n", e.opts.ScreenshotTool, e.opts.ScreenshotTarget)
+	} else {
+		e.printf("Screen context: off\n")
+	}
+	e.printf("Press Ctrl+C to finish and save the transcript.\n\n")
+}
+
+func (e *Engine) handleTurn(ctx context.Context) {
+	turnDir, err := os.MkdirTemp(e.opts.TempRoot, "voice-tutor-*")
+	if err != nil {
+		e.warnf("could not create temp directory: %v", err)
+		return
+	}
+	defer os.RemoveAll(turnDir)
+
+	wavPath := filepath.Join(turnDir, "input.wav")
+	if err := e.opts.Recorder.Start(ctx, wavPath); err != nil {
+		e.warnf("could not start recording: %v", err)
+		return
+	}
+	e.printf("Recording… press Enter to stop.\n")
+
+	// EOF while recording also stops it and lets the partial turn finish;
+	// cancellation stops everything and exits after saving.
+	_, ok := e.nextLine(ctx)
+	stopErr := e.opts.Recorder.Stop()
+	if ctx.Err() != nil {
+		return
+	}
+	if stopErr != nil {
+		e.warnf("recording failed: %v", stopErr)
+		return
+	}
+	_ = ok // EOF is handled by the next loop iteration after this turn.
+	if err := usableRecording(wavPath); err != nil {
+		e.warnf("%v; turn ignored", err)
+		return
+	}
+
+	var image *openrouter.Image
+	screenAttached := false
+	if e.opts.Profile.CaptureScreen {
+		shotPath := filepath.Join(turnDir, "screen.png")
+		result, captureErr := e.opts.Capturer.Capture(ctx, shotPath)
+		if result.Warning != "" {
+			e.warnf("%s", result.Warning)
+		}
+		if captureErr != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			e.warnf("screenshot unavailable (%v); continuing voice-only", captureErr)
+		} else {
+			data, mime, readErr := readImage(shotPath)
+			_ = os.Remove(shotPath)
+			if readErr != nil {
+				e.warnf("screenshot unavailable (%v); continuing voice-only", readErr)
+			} else {
+				image = &openrouter.Image{Data: data, MIME: mime}
+				screenAttached = true
+			}
+		}
+	}
+
+	e.printf("Transcribing with %s…\n", e.opts.Profile.STTModel)
+	text, err := e.opts.Client.Transcribe(ctx, openrouter.TranscriptionRequest{
+		Model:     e.opts.Profile.STTModel,
+		AudioPath: wavPath,
+		Language:  e.opts.Profile.STTLanguage,
+		Prompt:    e.opts.Profile.STTPrompt,
+	})
+	_ = os.Remove(wavPath)
+	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		e.errorf("transcription failed: %v", err)
+		return
+	}
+	text = strings.TrimSpace(text)
+	if text == "" {
+		e.printf("No speech detected; turn ignored.\n")
+		return
+	}
+	e.printf("You: %s\n", text)
+
+	turn := Turn{
+		At:              e.opts.Now(),
+		User:            text,
+		ScreenRequested: e.opts.Profile.CaptureScreen,
+		ScreenAttached:  screenAttached,
+	}
+	e.turns = append(e.turns, turn)
+	turnIndex := len(e.turns) - 1
+
+	messages := make([]openrouter.ChatMessage, 0, len(e.history)+2)
+	messages = append(messages, openrouter.ChatMessage{Role: "system", Content: e.opts.Profile.SystemPrompt})
+	messages = append(messages, e.history...)
+	messages = append(messages, openrouter.NewUserMessage(text, image))
+
+	if screenAttached {
+		e.printf("Asking %s (screen attached)…\n", e.opts.Profile.Model)
+	} else {
+		e.printf("Asking %s…\n", e.opts.Profile.Model)
+	}
+	reply, err := e.opts.Client.Chat(ctx, openrouter.ChatRequest{
+		Model:           e.opts.Profile.Model,
+		Messages:        messages,
+		ReasoningEffort: e.opts.Profile.ReasoningEffort,
+		MaxTokens:       e.opts.Profile.MaxTokens,
+		Temperature:     e.opts.Profile.Temperature,
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			// The user message is already in e.turns and will be saved without
+			// a reply, which preserves what was said before Ctrl+C.
+			return
+		}
+		e.turns[turnIndex].Err = "tutor request failed"
+		e.errorf("tutor request failed: %v", err)
+		return
+	}
+	reply = strings.TrimSpace(reply)
+	if reply == "" {
+		e.turns[turnIndex].Err = "tutor returned an empty reply"
+		e.errorf("tutor request failed: model returned an empty reply")
+		return
+	}
+
+	e.turns[turnIndex].Assistant = reply
+	e.history = append(e.history,
+		openrouter.ChatMessage{Role: "user", Content: text},
+		openrouter.ChatMessage{Role: "assistant", Content: reply},
+	)
+	e.printf("Tutor: %s\n", reply)
+
+	e.printf("Speaking…\n")
+	audio, err := e.opts.Client.Speak(ctx, openrouter.SpeechRequest{
+		Model:        e.opts.Profile.TTSModel,
+		Text:         reply,
+		Voice:        e.opts.Profile.Voice,
+		Instructions: e.opts.Profile.TTSInstructions,
+		PromptDriven: e.opts.Profile.PromptDrivenTTS(),
+	})
+	if err != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		e.warnf("speech synthesis failed: %v", err)
+		return
+	}
+	mp3Path := filepath.Join(turnDir, "reply.mp3")
+	if err := os.WriteFile(mp3Path, audio, 0o600); err != nil {
+		e.warnf("could not write reply audio: %v", err)
+		return
+	}
+	playErr := e.opts.Player.Play(ctx, mp3Path)
+	_ = os.Remove(mp3Path)
+	if playErr != nil {
+		if ctx.Err() != nil {
+			return
+		}
+		e.warnf("audio playback failed: %v", playErr)
+	}
+}
+
+func usableRecording(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return errors.New("no recording was produced")
+		}
+		return fmt.Errorf("recording unavailable: %w", err)
+	}
+	// A WAV header alone is 44 bytes and means no audio was captured.
+	if info.Size() <= 44 {
+		return errors.New("recording too short")
+	}
+	return nil
+}
+
+func readImage(path string) ([]byte, string, error) {
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, "", err
+	}
+	if info.Size() == 0 {
+		return nil, "", errors.New("screenshot file is empty")
+	}
+	if info.Size() > maxImageBytes {
+		return nil, "", fmt.Errorf("screenshot is too large (%d bytes, limit %d MB)", info.Size(), maxImageBytes>>20)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, "", err
+	}
+	mime := http.DetectContentType(data)
+	if !strings.HasPrefix(mime, "image/") {
+		return nil, "", fmt.Errorf("screenshot is not a recognized image (detected %s)", mime)
+	}
+	return data, mime, nil
+}
+
+// pumpLines reads newline-delimited lines from r in the background so a
+// blocked stdin read never prevents Ctrl+C from saving the transcript.
+func pumpLines(ctx context.Context, r io.Reader) <-chan string {
+	ch := make(chan string, 8)
+	go func() {
+		defer close(ch)
+		reader := bufio.NewReader(r)
+		for {
+			line, err := reader.ReadString('\n')
+			line = strings.TrimRight(line, "\r\n")
+			if err == nil || line != "" {
+				select {
+				case ch <- line:
+				case <-ctx.Done():
+					return
+				}
+			}
+			if err != nil {
+				return
+			}
+		}
+	}()
+	return ch
+}
+
+func (e *Engine) nextLine(ctx context.Context) (string, bool) {
+	select {
+	case <-ctx.Done():
+		return "", false
+	case line, ok := <-e.lines:
+		return line, ok
+	}
+}
+
+func (e *Engine) printf(format string, args ...any) {
+	fmt.Fprintf(e.opts.Stdout, format, args...)
+}
+
+func (e *Engine) warnf(format string, args ...any) {
+	fmt.Fprintf(e.opts.Stderr, "warning: "+format+"\n", args...)
+}
+
+func (e *Engine) errorf(format string, args ...any) {
+	fmt.Fprintf(e.opts.Stderr, "error: "+format+"\n", args...)
+}
