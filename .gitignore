@@ -1,0 +1,9 @@
+/voice-tutor
+/voice-tutor-*.md
+*.test
+/dist/
+
+# Local secrets and environment files
+.env
+.env.*
+!.env.example
