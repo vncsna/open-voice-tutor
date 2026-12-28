@@ -241,14 +241,27 @@ func TestListIncludesBuiltinAndUser(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "broken.json"), `{not json`)
 	loader := NewLoader(dir)
 	list := loader.List()
-	if len(list) != 2 {
-		t.Fatalf("List len = %d, want 2: %+v", len(list), list)
+	if len(list) != 3 {
+		t.Fatalf("List len = %d, want 3: %+v", len(list), list)
 	}
 	if list[0].ID != DefaultID || list[0].Source != "built-in" {
 		t.Errorf("first entry = %+v, want default builtin first", list[0])
 	}
-	if list[1].ID != "custom" || list[1].Name != "Custom Coach" || list[1].Description != "custom desc" {
-		t.Errorf("second entry = %+v", list[1])
+	if list[1].ID != "behavioral-interview" || list[1].Source != "built-in" {
+		t.Errorf("second entry = %+v, want behavioral interview builtin", list[1])
+	}
+	if list[2].ID != "custom" || list[2].Name != "Custom Coach" || list[2].Description != "custom desc" {
+		t.Errorf("third entry = %+v", list[2])
+	}
+}
+
+func TestBehavioralInterviewBuiltin(t *testing.T) {
+	p, err := NewLoader(t.TempDir()).Resolve("behavioral-interview")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Source != "built-in" || p.CaptureScreen || p.Name != "Behavioral Interview Tutor" {
+		t.Fatalf("unexpected behavioral interview profile: %+v", p)
 	}
 }
 
