@@ -308,8 +308,11 @@ func TestRunSingleTurnWithScreenshot(t *testing.T) {
 	if len(chatReq.Messages) != 2 {
 		t.Fatalf("messages len = %d, want 2", len(chatReq.Messages))
 	}
-	if chatReq.Messages[0].Role != "system" || chatReq.Messages[0].Content != h.profile.SystemPrompt {
+	if chatReq.Messages[0].Role != "system" || chatReq.Messages[0].Content != h.profile.EffectiveSystemPrompt() {
 		t.Errorf("system message = %+v", chatReq.Messages[0])
+	}
+	if systemText, _ := chatReq.Messages[0].Content.(string); !strings.Contains(systemText, "always reply in English") {
+		t.Errorf("system message missing reply-language requirement:\n%s", systemText)
 	}
 	text, parts := userParts(t, chatReq.Messages)
 	if text != "" {
@@ -682,6 +685,35 @@ func TestRunShortRecordingIgnored(t *testing.T) {
 	}
 	if !strings.Contains(h.stderr.String(), "recording too short; turn ignored") {
 		t.Errorf("stderr = %s", h.stderr.String())
+	}
+	h.assertTempClean(t)
+}
+
+func TestRunSilentRecordingIgnoredBeforeSTTAndScreenshot(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	h.recorder.write = func(path string) {
+		// One second of digital silence: valid WAV, but no speech.
+		_ = os.WriteFile(path, pcmWAV(16000, make([]int16, 16000)), 0o600)
+	}
+	if err := h.engine.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(h.client.transcribeReqs) != 0 || len(h.client.chatReqs) != 0 || len(h.client.speakReqs) != 0 {
+		t.Errorf("silent recording should not reach STT/LLM/TTS: stt=%d chat=%d tts=%d",
+			len(h.client.transcribeReqs), len(h.client.chatReqs), len(h.client.speakReqs))
+	}
+	if h.capturer.calls != 0 {
+		t.Errorf("silent recording should not trigger a screenshot, capturer calls = %d", h.capturer.calls)
+	}
+	if !strings.Contains(h.stdout.String(), "No speech detected; turn ignored.") {
+		t.Errorf("stdout = %s", h.stdout.String())
+	}
+	if h.stderr.Len() != 0 {
+		t.Errorf("unexpected stderr: %s", h.stderr.String())
+	}
+	transcript := h.readTranscript(t)
+	if !strings.Contains(transcript, "_No conversation recorded._") || strings.Contains(transcript, "silence") {
+		t.Errorf("silent turn should not be recorded:\n%s", transcript)
 	}
 	h.assertTempClean(t)
 }

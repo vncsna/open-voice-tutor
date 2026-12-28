@@ -207,6 +207,14 @@ func (e *Engine) handleTurn(ctx context.Context) {
 		e.warnf("%v; turn ignored", err)
 		return
 	}
+	// Skip silent recordings before paying for STT or a screenshot: Whisper
+	// and friends sometimes hallucinate greetings in random languages when fed
+	// silence. Only a confidently silent WAV is skipped; unparseable files are
+	// still sent to STT.
+	if silent, err := silentRecording(wavPath); err == nil && silent {
+		e.printf("No speech detected; turn ignored.\n")
+		return
+	}
 
 	var image *openrouter.Image
 	screenAttached := false
@@ -265,7 +273,7 @@ func (e *Engine) handleTurn(ctx context.Context) {
 	turnIndex := len(e.turns) - 1
 
 	messages := make([]openrouter.ChatMessage, 0, len(e.history)+2)
-	messages = append(messages, openrouter.ChatMessage{Role: "system", Content: e.opts.Profile.SystemPrompt})
+	messages = append(messages, openrouter.ChatMessage{Role: "system", Content: e.opts.Profile.EffectiveSystemPrompt()})
 	messages = append(messages, e.history...)
 	messages = append(messages, openrouter.NewUserMessage(text, image))
 

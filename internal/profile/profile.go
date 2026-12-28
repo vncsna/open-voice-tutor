@@ -47,6 +47,11 @@ type Profile struct {
 
 	SystemPrompt string `json:"system_prompt" yaml:"system_prompt"`
 
+	// ResponseLanguage, when set, is enforced as a language requirement in the
+	// effective system prompt (for example "English"). Empty or "auto" leaves
+	// the model to follow the student's language.
+	ResponseLanguage string `json:"response_language,omitempty" yaml:"response_language,omitempty"`
+
 	Model    string `json:"model" yaml:"model"`
 	STTModel string `json:"stt_model" yaml:"stt_model"`
 	TTSModel string `json:"tts_model" yaml:"tts_model"`
@@ -83,6 +88,10 @@ func (p *Profile) Normalize() {
 	p.Name = strings.TrimSpace(p.Name)
 	p.Description = strings.TrimSpace(p.Description)
 	p.SystemPrompt = strings.TrimSpace(p.SystemPrompt)
+	p.ResponseLanguage = strings.TrimSpace(p.ResponseLanguage)
+	if strings.EqualFold(p.ResponseLanguage, "auto") {
+		p.ResponseLanguage = ""
+	}
 	p.Model = strings.TrimSpace(p.Model)
 	p.STTModel = strings.TrimSpace(p.STTModel)
 	p.TTSModel = strings.TrimSpace(p.TTSModel)
@@ -148,6 +157,23 @@ func (p Profile) DisplayName() string {
 		return p.Name
 	}
 	return p.ID
+}
+
+// EffectiveSystemPrompt returns the profile prompt with the reply-language
+// requirement appended when ResponseLanguage is set. The rule is placed at the
+// end so it remains salient even if the model is distracted by a surprising or
+// mis-transcribed user message.
+func (p Profile) EffectiveSystemPrompt() string {
+	prompt := strings.TrimSpace(p.SystemPrompt)
+	language := strings.TrimSpace(p.ResponseLanguage)
+	if language == "" {
+		return prompt
+	}
+	rule := fmt.Sprintf("Language requirement: always reply in %s, even if the transcript is in another language or looks like a transcription error, unless the student explicitly asks you to switch languages.", language)
+	if prompt == "" {
+		return rule
+	}
+	return prompt + "\n\n" + rule
 }
 
 // EffectiveTemperature returns the configured temperature or the default.

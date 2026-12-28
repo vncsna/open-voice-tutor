@@ -105,7 +105,10 @@ Speaking…
    speaking.
 4. STT sends the WAV as `multipart/form-data` to `POST /audio/transcriptions`
    using the profile's `stt_model`.
-5. Empty/whitespace transcripts are reported and ignored: no LLM, TTS, or
+5. Confidently silent recordings (or clips shorter than 0.2 s) are ignored
+   before screenshot/STT, which avoids paying for STT or triggering silence
+   hallucinations such as random greetings in another language.
+   Empty/whitespace transcripts are also reported and ignored: no LLM, TTS, or
    transcript entry is produced.
 6. The user message is sent to `POST /chat/completions` with the profile's
    `model`. When a screenshot was captured, the user content is:
@@ -136,9 +139,18 @@ defines:
 | `tts_model` | `qwen/qwen-audio-3.1-tts-next` |
 | `voice` | Patient, calm, encouraging tutor with clear articulation and a natural conversational pace. |
 | `capture_screen` | `true` |
+| `response_language` | `English` |
 | `reasoning_effort` | `none` |
 | `max_tokens` | `300` |
 | `temperature` | `0.4` |
+
+`response_language: English` appends a rule to the effective system prompt so
+the tutor always replies in English, even when the user transcript is in
+another language or looks like a transcription error, unless you explicitly ask
+to switch languages. Set `response_language` to `auto` (or omit it) in a custom
+profile to let the model follow your language. STT language detection remains
+automatic unless you set `stt_language` or pass `--stt-language` (for example
+`--stt-language en` to stop Whisper from misdetecting short English speech).
 
 The system prompt makes the tutor look at both your spoken explanation and the
 Excalidraw screenshot, ask one focused question at a time, probe bottlenecks
@@ -291,6 +303,7 @@ stt_model: qwen/qwen-audio-3.1-asr-flash
 tts_model: qwen/qwen-audio-3.1-tts-flash
 voice: longanhuan_v3.1
 capture_screen: false
+response_language: English
 reasoning_effort: low
 max_tokens: 250
 temperature: 0.4
@@ -320,6 +333,7 @@ Run it with `voice-tutor --profile algorithms`, or load a file directly with
 | `tts_model` | no | TTS model. Defaults to `qwen/qwen-audio-3.1-tts-next`. |
 | `voice` | no | Voice ID or speaker/tone prompt. Has a calm-tutor default. |
 | `capture_screen` | no | Attach a screenshot to each turn. Default `false` (built-in profile uses `true`). |
+| `response_language` | no | Reply language enforced in the effective system prompt, e.g. `English`. Empty or `auto` disables the rule. |
 | `reasoning_effort` | no | Empty, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. |
 | `max_tokens` | no | Reply token budget. Default `300`; must be positive. |
 | `temperature` | no | Sampling temperature from 0 to 2. Default `0.4`. |
@@ -469,6 +483,16 @@ behavior, and full CLI runs against a local mock OpenRouter server with fake
   `xdotool` (X11), or `grim` (Wayland). On Wayland without `hyprctl`/`swaymsg`
   active-window capture intentionally falls back to the full screen. GNOME
   Wayland sessions may reject `grim` entirely; the tutor continues voice-only.
+- **Tutor replies in the wrong language:** the built-in profile sets
+  `response_language: English`, which appends an explicit language requirement
+  to the system prompt. Check `--show-profile` to confirm it is present, or set
+  `response_language` in your custom profile (`auto` removes the rule). If the
+  `You:` transcript line itself is in the wrong language, pin STT with
+  `--stt-language en` or `VOICE_TUTOR_STT_LANGUAGE=en`.
+- **Tutor answers a greeting or something you did not say:** check the `You:`
+  line printed after transcription. Whisper can hallucinate greetings in other
+  languages on silent audio; voice-tutor now skips WAVs shorter than 0.2 s or
+  below the silence threshold, and the English reply rule still applies.
 - **`recording too short; turn ignored`:** the recording was empty or you
   stopped before any audio was captured. Press Enter, speak, then press Enter.
 - **Qwen TTS returns 400 about `voice`:** use default

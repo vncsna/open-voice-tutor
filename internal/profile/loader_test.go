@@ -54,6 +54,16 @@ func TestResolveBuiltinSystemDesign(t *testing.T) {
 	if p.ReasoningEffort != "none" {
 		t.Errorf("ReasoningEffort = %q, want none", p.ReasoningEffort)
 	}
+	if p.ResponseLanguage != "English" {
+		t.Errorf("ResponseLanguage = %q, want English", p.ResponseLanguage)
+	}
+	effective := p.EffectiveSystemPrompt()
+	if !strings.HasPrefix(effective, p.SystemPrompt) {
+		t.Errorf("effective prompt should start with the profile prompt:\n%s", effective)
+	}
+	if !strings.Contains(effective, "always reply in English") || !strings.Contains(effective, "transcription error") {
+		t.Errorf("effective prompt missing reply-language rule:\n%s", effective)
+	}
 }
 
 func TestResolveUserJSONOverridesBuiltin(t *testing.T) {
@@ -107,6 +117,7 @@ max_tokens: 180
 temperature: 0.2
 tts_instructions: Speak warmly.
 stt_language: en
+response_language: Portuguese
 `)
 	loader := NewLoader(dir)
 	p, err := loader.Resolve("algorithms")
@@ -130,6 +141,31 @@ stt_language: en
 	}
 	if p.TTSInstructions != "Speak warmly." || p.STTLanguage != "en" {
 		t.Errorf("optional settings wrong: %+v", p)
+	}
+	if p.ResponseLanguage != "Portuguese" {
+		t.Errorf("ResponseLanguage = %q, want Portuguese", p.ResponseLanguage)
+	}
+	if effective := p.EffectiveSystemPrompt(); !strings.Contains(effective, "always reply in Portuguese") {
+		t.Errorf("effective prompt missing Portuguese requirement:\n%s", effective)
+	}
+}
+
+func TestEffectiveSystemPromptLanguageBehavior(t *testing.T) {
+	base := Profile{SystemPrompt: "Be a tutor."}
+	if got := base.EffectiveSystemPrompt(); got != "Be a tutor." {
+		t.Errorf("without response_language, EffectiveSystemPrompt = %q", got)
+	}
+	auto := Profile{SystemPrompt: "Be a tutor.", ResponseLanguage: "auto"}
+	auto.Normalize()
+	if auto.ResponseLanguage != "" {
+		t.Errorf("auto should normalize to empty, got %q", auto.ResponseLanguage)
+	}
+	if got := auto.EffectiveSystemPrompt(); got != "Be a tutor." {
+		t.Errorf("auto language changed prompt: %q", got)
+	}
+	onlyRule := Profile{ResponseLanguage: "English"}
+	if got := onlyRule.EffectiveSystemPrompt(); !strings.HasPrefix(got, "Language requirement: always reply in English") {
+		t.Errorf("rule-only prompt = %q", got)
 	}
 }
 

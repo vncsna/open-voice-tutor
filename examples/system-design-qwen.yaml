@@ -17,6 +17,7 @@ stt_model: qwen/qwen-audio-3.1-asr-flash
 tts_model: qwen/qwen-audio-3.1-tts-next
 voice: Warm, concise, patient tutor speaking at a relaxed conversational pace.
 capture_screen: true
+response_language: English
 reasoning_effort: low
 max_tokens: 300
 temperature: 0.4

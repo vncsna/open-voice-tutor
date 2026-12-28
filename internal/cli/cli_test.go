@@ -273,8 +273,12 @@ func TestRunEndToEndWithFakeToolsAndMockServer(t *testing.T) {
 		t.Fatalf("chat messages len = %d, want 2", len(messages))
 	}
 	system := messages[0].(map[string]any)
-	if system["role"] != "system" || !strings.Contains(system["content"].(string), "System Design Tutor") {
+	systemText, _ := system["content"].(string)
+	if system["role"] != "system" || !strings.Contains(systemText, "System Design Tutor") {
 		t.Errorf("system message = %#v", system)
+	}
+	if !strings.Contains(systemText, "always reply in English") {
+		t.Errorf("system message missing reply-language requirement:\n%s", systemText)
 	}
 	user := messages[1].(map[string]any)
 	parts := user["content"].([]any)
