@@ -17,6 +17,7 @@ import (
 	"github.com/vncsna/open-voice-tutor/internal/media"
 	"github.com/vncsna/open-voice-tutor/internal/openrouter"
 	"github.com/vncsna/open-voice-tutor/internal/profile"
+	"github.com/vncsna/open-voice-tutor/internal/tui"
 	"github.com/vncsna/open-voice-tutor/internal/tutor"
 	"github.com/vncsna/open-voice-tutor/internal/version"
 )
@@ -73,6 +74,7 @@ func Run(ctx context.Context, args []string, deps Deps) int {
 	fs.Usage = func() { printUsage(deps.Stderr) }
 
 	var (
+		cliFlag           = fs.Bool("cli", false, "use the text interface instead of the TUI")
 		envFileFlag       = fs.String("env-file", "", "path to a .env file (default: .env in the current directory; env: VOICE_TUTOR_ENV_FILE)")
 		profileFlag       = fs.String("profile", "", "profile ID or path to a .json/.yaml profile (default: system-design)")
 		profileDirFlag    = fs.String("profile-dir", "", "directory containing user profiles (default: ~/.config/voice-tutor/profiles)")
@@ -228,7 +230,7 @@ func Run(ctx context.Context, args []string, deps Deps) int {
 	}
 
 	client := openrouter.NewClient(apiKey, baseURL, timeout)
-	engine, err := tutor.New(tutor.Options{
+	opts := tutor.Options{
 		Profile:          p,
 		Client:           client,
 		Recorder:         media.NewParecordRecorder(),
@@ -240,7 +242,15 @@ func Run(ctx context.Context, args []string, deps Deps) int {
 		ScreenshotTool:   tool,
 		ScreenshotTarget: target,
 		TranscriptDir:    transcriptDir,
-	})
+	}
+	if !*cliFlag {
+		if err := tui.Run(ctx, opts); err != nil {
+			fmt.Fprintf(deps.Stderr, "error: %v\n", err)
+			return 1
+		}
+		return 0
+	}
+	engine, err := tutor.New(opts)
 	if err != nil {
 		fmt.Fprintf(deps.Stderr, "error: %v\n", err)
 		return 1
@@ -379,12 +389,15 @@ func printUsage(w io.Writer) {
 Usage:
   voice-tutor [flags]
 
+The terminal dashboard opens by default. Use --cli for the text interface.
+
 The default "system-design" profile uses Qwen vision for chat, Whisper for
 speech-to-text, and Qwen-Audio TTS, with a screenshot attached on every turn.
 Press Enter to start and stop recording; press Ctrl+C to exit and save the
 conversation transcript as Markdown.
 
 Flags:
+  --cli                      Use the text interface
   --env-file PATH            .env file with OPENROUTER_API_KEY / config (default: .env)
   --profile NAME|PATH        Profile ID or path to a .json/.yaml file (default: %s)
   --profile-dir DIR          User profile directory (default: ~/.config/voice-tutor/profiles)

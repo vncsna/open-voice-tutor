@@ -232,7 +232,7 @@ func TestRunEndToEndWithFakeToolsAndMockServer(t *testing.T) {
 	t.Setenv("VOICE_TUTOR_TRANSCRIPT_DIR", transcriptDir)
 
 	var stdout, stderr bytes.Buffer
-	code := Run(context.Background(), nil, Deps{
+	code := Run(context.Background(), []string{"--cli"}, Deps{
 		Stdin: delayedStopStdin(t, logPath), Stdout: &stdout, Stderr: &stderr, Getenv: os.Getenv,
 	})
 	if code != 0 {
@@ -569,6 +569,7 @@ tts_instructions: Speak warmly.
 	transcriptDir := t.TempDir()
 	var stdout, stderr bytes.Buffer
 	code := Run(context.Background(), []string{
+		"--cli",
 		"--profile", "algorithms",
 		"--transcript-dir", transcriptDir,
 		"--capture-screen",
@@ -659,7 +660,7 @@ func TestRunNoCaptureFlagContinuesVoiceOnlyOnServerError(t *testing.T) {
 
 	transcriptDir := t.TempDir()
 	var stdout, stderr bytes.Buffer
-	code := Run(context.Background(), []string{"--no-capture-screen", "--transcript-dir", transcriptDir}, Deps{
+	code := Run(context.Background(), []string{"--cli", "--no-capture-screen", "--transcript-dir", transcriptDir}, Deps{
 		Stdin: delayedStopStdin(t, logPath), Stdout: &stdout, Stderr: &stderr, Getenv: os.Getenv,
 	})
 	if code != 0 {
@@ -724,7 +725,7 @@ func TestRunReadsSecretAndConfigFromDefaultDotEnv(t *testing.T) {
 	chdirForTest(t, workDir)
 
 	var stdout, stderr bytes.Buffer
-	code := Run(context.Background(), nil, Deps{
+	code := Run(context.Background(), []string{"--cli"}, Deps{
 		Stdin: delayedStopStdin(t, logPath), Stdout: &stdout, Stderr: &stderr, Getenv: os.Getenv,
 	})
 	if code != 0 {
@@ -770,7 +771,7 @@ func TestRunReadsSecretAndConfigFromDefaultDotEnv(t *testing.T) {
 	}
 	stdout.Reset()
 	stderr.Reset()
-	code = Run(context.Background(), nil, Deps{
+	code = Run(context.Background(), []string{"--cli"}, Deps{
 		Stdin: delayedStopStdin(t, logPath), Stdout: &stdout, Stderr: &stderr, Getenv: os.Getenv,
 	})
 	if code != 0 {
