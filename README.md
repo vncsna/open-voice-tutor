@@ -1,12 +1,12 @@
 # Voice Tutor
 
-A modular, single-binary Go CLI for voice + vision tutoring on Linux. You talk
+A modular, single-binary Go terminal app for voice + vision tutoring on Linux. You talk
 through a problem, the tutor optionally looks at your screen, and it answers
 out loud through [OpenRouter](https://openrouter.ai). The engine is generic and
 profile-driven; the first built-in profile is **System Design Tutor**, designed
 for reviewing an Excalidraw diagram in Chrome while you explain it.
 
-- **Push-to-talk:** press Enter to record, Enter again to stop (`parecord`,
+- **Push-to-talk:** press Space to record, Space again to stop (`parecord`,
   16 kHz mono WAV), hear the reply through `mpv`.
 - **Vision context:** when a profile has `capture_screen: true`, a screenshot
   is taken right after you stop speaking and attached to that turn as a base64
@@ -21,7 +21,7 @@ for reviewing an Excalidraw diagram in Chrome while you explain it.
 - **Resilient by default:** screenshot failures fall back to voice-only, empty
   transcripts are ignored, API errors are reported clearly and the session
   continues, and the full conversation is saved as a timestamped Markdown
-  transcript on Ctrl+C/exit.
+  transcript on exit.
 - **Secrets from the environment or `.env`:** `OPENROUTER_API_KEY` can come
   from the process environment or a local `.env` file (which is gitignored and
   never printed).
@@ -58,7 +58,7 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o voice-tutor .
 install -Dm755 voice-tutor ~/.local/bin/voice-tutor
 ```
 
-Or use the Makefile: `make run` (build and start), `make build`, `make install`,
+Or use the Makefile: `make run` (build and start the dashboard), `make build`, `make install`,
 `make test`. Extra arguments can be passed with `make run ARGS="--show-profile"`.
 
 ## Quick start
@@ -75,15 +75,20 @@ export OPENROUTER_API_KEY="sk-or-..."
 ```
 
 1. Keep your Excalidraw diagram visible in Chrome. Full-screen capture is the
-   default because pressing Enter makes the terminal the active window; arrange
+   default because the terminal may be the active window; arrange
    the terminal so it does not cover the diagram (see
    [Screen capture behavior](#screen-capture-behavior) for active-window mode).
-2. Press **Enter** to start recording and explain your design.
-3. Press **Enter** again to stop. The tutor captures the screen, transcribes
+2. Press **Space** to start recording and explain your design.
+3. Press **Space** again to stop. The tutor captures the screen, transcribes
    your speech, asks the vision model, and speaks the reply.
-4. Repeat. Press **Ctrl+C** to exit and save the transcript.
+4. Repeat. Use **↑/↓** to scroll. Press **Q** or **Ctrl+C** to exit and save
+   the transcript.
 
-Example session output (each turn is framed so a new chat is obvious):
+For the original text interface, use `./voice-tutor --cli` or
+`make run ARGS="--cli"`. In text mode, press Enter to start and stop recording.
+Help, version and profile inspection commands print directly to the terminal.
+
+Example text interface output:
 
 ```text
 Voice Tutor — System Design Tutor
@@ -109,6 +114,9 @@ Press Enter to speak (Ctrl+C to exit)…
 ```
 
 ## How a turn works
+
+The text interface uses Enter for the same push-to-talk actions as Space in the
+dashboard.
 
 1. Pressing Enter starts `parecord`:
    ```text
@@ -397,8 +405,8 @@ it is the quickest way to check what will actually be sent.
 - `--screenshot-target screen` (default): captures the whole screen/desktop
   with the selected tool (`scrot -o <path>`, `maim <path>`, `grim <path>`, or
   the XDG desktop portal).
-  Full screen is the default because pressing Enter in the terminal makes the
-  terminal the focused window; capturing only the active window would usually
+  Full screen is the default because the terminal may be the focused window.
+  Capturing only the active window would usually
   capture the terminal instead of your Excalidraw Chrome window. Keep the
   terminal small, tiled, or on another monitor so Chrome stays visible.
 - `--screenshot-target active` (or the aliases `window`/`focused`):
@@ -421,8 +429,8 @@ it is the quickest way to check what will actually be sent.
 
 ## Transcripts
 
-The transcript is written on every exit path: Ctrl+C, SIGTERM, stdin EOF, or a
-normal end of session. It is saved even when no turn completed.
+The transcript is written on normal exit, including Q in the dashboard,
+Ctrl+C, SIGTERM, or stdin EOF in text mode. It is saved even when no turn completed.
 
 - Default location: current working directory; override with
   `--transcript-dir` or `VOICE_TUTOR_TRANSCRIPT_DIR`.
@@ -553,7 +561,8 @@ tools.
   languages on silent audio; voice-tutor now skips WAVs shorter than 0.2 s or
   below the silence threshold, and the English reply rule still applies.
 - **`recording too short; turn ignored`:** the recording was empty or you
-  stopped before any audio was captured. Press Enter, speak, then press Enter.
+  stopped before any audio was captured. Press Space, speak, then press Space
+  again. In text mode, use Enter.
 - **Qwen TTS returns 400 about `voice`:** the default Flash model expects a
   voice ID such as `longanhuan_v3.1`; Next expects a style prompt inside
   `input` and rejects a `voice` field (handled automatically). For custom

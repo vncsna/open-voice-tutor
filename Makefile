@@ -1,13 +1,16 @@
 BINARY ?= voice-tutor
 GO ?= go
 
-.PHONY: build run test test-race vet install clean
+.PHONY: build run run-cli test test-race vet install clean
 
 build:
-	CGO_ENABLED=0 $(GO) build -trimpath -ldflags="-s -w" -o $(BINARY) .
+	@CGO_ENABLED=0 $(GO) build -trimpath -ldflags="-s -w" -o $(BINARY) .
 
 run: build
-	./$(BINARY) $(ARGS)
+	@./$(BINARY) $(ARGS)
+
+run-cli: build
+	@./$(BINARY) --cli $(ARGS)
 
 test:
 	$(GO) test ./...
