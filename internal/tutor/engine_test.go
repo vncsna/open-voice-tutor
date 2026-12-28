@@ -8,6 +8,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"sync"
 	"testing"
@@ -387,6 +388,42 @@ func TestRunSingleTurnWithScreenshot(t *testing.T) {
 		if !strings.Contains(transcript, want) {
 			t.Errorf("transcript missing %q:\n%s", want, transcript)
 		}
+	}
+}
+
+func TestCommandModeEmitsProgressAndSaves(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	commands := make(chan struct{}, 2)
+	commands <- struct{}{}
+	commands <- struct{}{}
+	var events []string
+	ready := 0
+	h := newHarness(t, nil, func(o *Options) {
+		o.Commands = commands
+		o.Observe = func(e Event) {
+			if e.Kind == "status" {
+				events = append(events, e.Text)
+				if e.Text == "ready" {
+					ready++
+					if ready == 2 {
+						cancel()
+					}
+				}
+			} else {
+				events = append(events, e.Kind)
+			}
+		}
+	})
+	if err := h.engine.Run(ctx); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"ready", "recording", "transcribing", "user", "thinking", "assistant", "speaking", "ready"}
+	if !reflect.DeepEqual(events, want) {
+		t.Fatalf("events = %v, want %v", events, want)
+	}
+	if h.engine.TranscriptPath() == "" {
+		t.Fatal("missing transcript path")
 	}
 }
 

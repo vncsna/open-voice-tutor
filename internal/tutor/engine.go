@@ -48,6 +48,12 @@ type Turn struct {
 	Err             string
 }
 
+// Event reports a change in the conversation or processing state.
+type Event struct {
+	Kind string
+	Text string
+}
+
 // Options configures the engine. Client and Profile are required; everything
 // else has a sensible default.
 type Options struct {
@@ -60,6 +66,11 @@ type Options struct {
 	Stdin  io.Reader
 	Stdout io.Writer
 	Stderr io.Writer
+
+	// Commands replaces line input when supplied. Each signal toggles recording.
+	Commands <-chan struct{}
+	// Observe receives events synchronously from the engine goroutine.
+	Observe func(Event)
 
 	// ScreenshotTool and ScreenshotTarget are only used for display; the
 	// Capturer already carries the effective values.
@@ -86,8 +97,18 @@ type Engine struct {
 	history []openrouter.ChatMessage // text-only prior turns
 	lines   <-chan string
 
-	started time.Time
-	ended   time.Time
+	started   time.Time
+	ended     time.Time
+	savedPath string
+}
+
+// TranscriptPath returns the saved transcript path after Run completes.
+func (e *Engine) TranscriptPath() string { return e.savedPath }
+
+func (e *Engine) emit(kind, text string) {
+	if e.opts.Observe != nil {
+		e.opts.Observe(Event{Kind: kind, Text: text})
+	}
 }
 
 // New validates and fills options, then returns an engine.
@@ -134,12 +155,15 @@ func New(opts Options) (*Engine, error) {
 func (e *Engine) Run(ctx context.Context) error {
 	e.started = e.opts.Now()
 	e.printBanner()
-	e.lines = pumpLines(ctx, e.opts.Stdin)
+	if e.opts.Commands == nil {
+		e.lines = pumpLines(ctx, e.opts.Stdin)
+	}
 
 	for {
 		if ctx.Err() != nil {
 			break
 		}
+		e.emit("status", "ready")
 		e.printf("Press Enter to speak (Ctrl+C to exit)… ")
 		if _, ok := e.nextLine(ctx); !ok {
 			e.printf("\n")
@@ -166,6 +190,7 @@ func (e *Engine) Run(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("save transcript: %w", err)
 	}
+	e.savedPath = path
 	e.printf("\nTranscript saved to %s\n", path)
 	return nil
 }
@@ -208,6 +233,7 @@ func (e *Engine) handleTurn(ctx context.Context) {
 		e.warnf("could not start recording: %v", err)
 		return
 	}
+	e.emit("status", "recording")
 	e.printf("Recording… press Enter to stop.\n")
 
 	// EOF while recording also stops it and lets the partial turn finish;
@@ -231,10 +257,12 @@ func (e *Engine) handleTurn(ctx context.Context) {
 	// silence. Only a confidently silent WAV is skipped; unparseable files are
 	// still sent to STT.
 	if silent, err := silentRecording(wavPath); err == nil && silent {
+		e.emit("notice", "No speech detected; turn ignored.")
 		e.printf("No speech detected; turn ignored.\n")
 		return
 	}
 
+	e.emit("status", "transcribing")
 	var image *openrouter.Image
 	screenAttached := false
 	if e.opts.Profile.CaptureScreen {
@@ -277,6 +305,7 @@ func (e *Engine) handleTurn(ctx context.Context) {
 	}
 	text = strings.TrimSpace(text)
 	if text == "" {
+		e.emit("notice", "No speech detected; turn ignored.")
 		e.printf("No speech detected; turn ignored.\n")
 		return
 	}
@@ -287,6 +316,7 @@ func (e *Engine) handleTurn(ctx context.Context) {
 		ScreenAttached:  screenAttached,
 	}
 	e.turns = append(e.turns, turn)
+	e.emit("user", text)
 	turnIndex := len(e.turns) - 1
 	e.printTurnStart(len(e.turns))
 	e.printf("You: %s\n", text)
@@ -296,6 +326,7 @@ func (e *Engine) handleTurn(ctx context.Context) {
 	messages = append(messages, e.history...)
 	messages = append(messages, openrouter.NewUserMessage(text, image))
 
+	e.emit("status", "thinking")
 	if screenAttached {
 		e.printf("Asking %s (screen attached)…\n", e.opts.Profile.Model)
 	} else {
@@ -326,12 +357,14 @@ func (e *Engine) handleTurn(ctx context.Context) {
 	}
 
 	e.turns[turnIndex].Assistant = reply
+	e.emit("assistant", reply)
 	e.history = append(e.history,
 		openrouter.ChatMessage{Role: "user", Content: text},
 		openrouter.ChatMessage{Role: "assistant", Content: reply},
 	)
 	e.printf("Tutor: %s\n", reply)
 
+	e.emit("status", "speaking")
 	e.printf("Speaking with %s…\n", e.opts.Profile.TTSModel)
 	ttsStarted := time.Now()
 	audio, err := e.opts.Client.Speak(ctx, openrouter.SpeechRequest{
@@ -427,6 +460,14 @@ func pumpLines(ctx context.Context, r io.Reader) <-chan string {
 }
 
 func (e *Engine) nextLine(ctx context.Context) (string, bool) {
+	if e.opts.Commands != nil {
+		select {
+		case <-ctx.Done():
+			return "", false
+		case _, ok := <-e.opts.Commands:
+			return "", ok
+		}
+	}
 	select {
 	case <-ctx.Done():
 		return "", false
@@ -440,9 +481,11 @@ func (e *Engine) printf(format string, args ...any) {
 }
 
 func (e *Engine) warnf(format string, args ...any) {
+	e.emit("warning", fmt.Sprintf(format, args...))
 	fmt.Fprintf(e.opts.Stderr, "warning: "+format+"\n", args...)
 }
 
 func (e *Engine) errorf(format string, args ...any) {
+	e.emit("error", fmt.Sprintf(format, args...))
 	fmt.Fprintf(e.opts.Stderr, "error: "+format+"\n", args...)
 }
