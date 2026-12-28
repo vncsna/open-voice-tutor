@@ -12,7 +12,10 @@ for reviewing an Excalidraw diagram in Chrome while you explain it.
   is taken right after you stop speaking and attached to that turn as a base64
   image.
 - **Qwen/open-source defaults:** Qwen3-VL for vision chat, Whisper Large V3 for
-  speech-to-text, and Qwen-Audio-3.1-TTS Next for speech.
+  speech-to-text, and the fast fixed-voice Qwen-Audio-3.1-TTS Flash for speech.
+  Qwen-Audio-3.1-TTS Next (prompt-driven, higher latency) remains supported.
+- **Readable turns:** each exchange is framed by `━━━` / `───` rules with a
+  `Turn N` header, so new chats are easy to spot while scrolling.
 - **Profiles in JSON or YAML:** change the prompt, models, voice, and screen
   capture behavior without touching the engine.
 - **Resilient by default:** screenshot failures fall back to voice-only, empty
@@ -32,12 +35,16 @@ for reviewing an Excalidraw diagram in Chrome while you explain it.
   (`sudo pacman -S libpulse mpv`) and in `pulseaudio-utils` on Debian/Ubuntu
   (`sudo apt install pulseaudio-utils mpv`). It also works with PipeWire's
   PulseAudio compatibility (`pipewire-pulse`).
-- At least one screenshot tool for vision profiles:
+- Screenshot support for vision profiles (auto-detected):
   - X11: `scrot` (preferred) or `maim` (uses `xdotool` for active-window
     capture).
-  - Wayland: `grim`. Active-window capture uses `hyprctl` on Hyprland or
-    `swaymsg` on Sway when available, and otherwise falls back to full-screen
-    capture with a warning.
+  - Wayland GNOME/KDE: the XDG desktop portal (`xdg-desktop-portal` with the
+    matching `-gnome`/`-kde` backend, already present on standard GNOME/KDE
+    installs). GNOME asks for screenshot permission the first time; allow it
+    once. No extra CLI tool is needed.
+  - Wayland wlroots (Hyprland/Sway): `grim`. Active-window capture uses
+    `hyprctl` on Hyprland or `swaymsg` on Sway when available, and otherwise
+    falls back to full-screen capture with a warning.
 - An OpenRouter API key, set as `OPENROUTER_API_KEY` in the process environment
   or in a local `.env` file (see [Secrets and `.env`](#secrets-and-env)).
 
@@ -76,21 +83,29 @@ export OPENROUTER_API_KEY="sk-or-..."
    your speech, asks the vision model, and speaks the reply.
 4. Repeat. Press **Ctrl+C** to exit and save the transcript.
 
-Example session output:
+Example session output (each turn is framed so a new chat is obvious):
 
 ```text
 Voice Tutor — System Design Tutor
-Profile: system-design | LLM: qwen/qwen3-vl-235b-a22b-instruct | STT: openai/whisper-large-v3 | TTS: qwen/qwen-audio-3.1-tts-next
+Profile: system-design | LLM: qwen/qwen3-vl-235b-a22b-instruct | STT: openai/whisper-large-v3 | TTS: qwen/qwen-audio-3.1-tts-flash
 Screen context: on (auto, target: screen)
 Press Ctrl+C to finish and save the transcript.
 
 Press Enter to speak (Ctrl+C to exit)…
 Recording… press Enter to stop.
 Transcribing with openai/whisper-large-v3…
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+Turn 1
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 You: I put a load balancer in front of the API and a single Postgres database.
 Asking qwen/qwen3-vl-235b-a22b-instruct (screen attached)…
 Tutor: You have a clean read path through the API, but you have not shown how a write reaches Postgres or what happens when that database is unavailable. What is your plan for failover there?
-Speaking…
+Speaking with qwen/qwen-audio-3.1-tts-flash…
+Playing audio (synthesized in 3.8s)…
+────────────────────────────────────────────────────────────────
+
+Press Enter to speak (Ctrl+C to exit)…
 ```
 
 ## How a turn works
@@ -100,9 +115,10 @@ Speaking…
    parecord --file-format=wav --format=s16le --rate=16000 --channels=1 --device=@DEFAULT_SOURCE@ <tmp>/input.wav
    ```
 2. Pressing Enter again sends `SIGINT` to `parecord` so it finalizes the WAV.
-3. If `capture_screen` is enabled, the configured screenshot tool captures the
-   full screen (default) or the active window immediately after you stop
-   speaking.
+3. If `capture_screen` is enabled, the screenshot backend captures the full
+   screen (default) or the active window immediately after you stop speaking:
+   `scrot`/`maim` on X11, the XDG desktop portal on GNOME/KDE Wayland, or
+   `grim` on wlroots Wayland.
 4. STT sends the WAV as `multipart/form-data` to `POST /audio/transcriptions`
    using the profile's `stt_model`.
 5. Confidently silent recordings (or clips shorter than 0.2 s) are ignored
@@ -120,8 +136,12 @@ Speaking…
    ```
    Earlier turns are replayed as text only, so old screenshots are not
    re-uploaded on every turn.
-7. TTS sends the reply to `POST /audio/speech` with `response_format: "mp3"`,
-   and `mpv --no-video --really-quiet <tmp>/reply.mp3` plays it.
+7. TTS sends the reply to `POST /audio/speech` with `response_format: "mp3"`.
+   The default `qwen/qwen-audio-3.1-tts-flash` with voice `longanhuan_v3.1`
+   usually returns in a few seconds (TTS Next can take 20–35+ seconds per
+   reply). The terminal shows the synthesis time, then
+   `mpv --no-video --really-quiet <tmp>/reply.mp3` plays the audio. The turn's
+   closing `───` rule appears only after playback finishes (or fails).
 8. Every per-turn temporary file (WAV, screenshot, MP3) is removed before the
    next turn. The conversation so far is saved on exit.
 
@@ -136,8 +156,8 @@ defines:
 | Name | System Design Tutor |
 | `model` | `qwen/qwen3-vl-235b-a22b-instruct` |
 | `stt_model` | `openai/whisper-large-v3` |
-| `tts_model` | `qwen/qwen-audio-3.1-tts-next` |
-| `voice` | Patient, calm, encouraging tutor with clear articulation and a natural conversational pace. |
+| `tts_model` | `qwen/qwen-audio-3.1-tts-flash` |
+| `voice` | `longanhuan_v3.1` |
 | `capture_screen` | `true` |
 | `response_language` | `English` |
 | `reasoning_effort` | `none` |
@@ -172,8 +192,13 @@ voice-tutor --model qwen/qwen3.8-flash
 # Qwen speech-to-text instead of Whisper
 voice-tutor --stt-model qwen/qwen-audio-3.1-asr-flash
 
-# Fixed-voice Qwen TTS model (example voice ID from that model's catalog)
+# Default fast fixed-voice Qwen TTS (shown here explicitly)
 voice-tutor --tts-model qwen/qwen-audio-3.1-tts-flash --voice longanhuan_v3.1
+
+# Prompt-driven Qwen TTS: more expressive, but much slower (20-35s+ per reply).
+# For Next, --voice is a speaker/tone prompt folded into the input text.
+voice-tutor --tts-model qwen/qwen-audio-3.1-tts-next \
+  --voice "Patient, calm, encouraging tutor with clear articulation."
 
 # Same overrides via environment
 export VOICE_TUTOR_MODEL=qwen/qwen4-35b-a3b
@@ -185,15 +210,19 @@ The Qwen TTS model IDs below are valid OpenRouter IDs as of this writing; model
 availability and catalogs can change, so use `--show-profile` and the
 OpenRouter models page to confirm.
 
-- **Prompt-driven TTS (default):** `qwen/qwen-audio-3.1-tts-next` takes speaker
-  and tone directions inside `input` and rejects a separate `voice` field. The
-  profile's `voice` value is therefore a natural-language style prompt; the
-  client folds it into `input` and omits `voice`/`instructions`.
-- **Fixed-voice TTS:** for models such as `qwen/qwen-audio-3.1-tts-flash`,
-  `qwen/qwen-audio-3.1-tts-plus`, or other providers' speech models, `voice` is
-  sent as the voice identifier and `tts_instructions` (if set) is sent as
-  `instructions`. Set `"tts_prompt_driven": false` or `true` in a profile to
-  override automatic detection for a custom model ID.
+- **Fixed-voice TTS (default):** the built-in profile uses
+  `qwen/qwen-audio-3.1-tts-flash` with `voice: longanhuan_v3.1`. For models such
+  as Flash, Plus, or other providers' speech models, `voice` is sent as the
+  voice identifier and `tts_instructions` (if set) is sent as `instructions`.
+  Flash is the default because it responds in a few seconds; TTS Next was
+  measured at 20–35+ seconds for a single short reply, which made voice turns
+  feel stalled or silent.
+- **Prompt-driven TTS:** `qwen/qwen-audio-3.1-tts-next` takes speaker and tone
+  directions inside `input` and rejects a separate `voice` field. If you switch
+  to it, set `voice` to a natural-language style prompt; the client folds it
+  into `input` and omits `voice`/`instructions`. Set `"tts_prompt_driven"` to
+  `true`/`false` in a profile to override automatic detection for a custom
+  model ID.
 
 Reasoning control:
 
@@ -228,7 +257,7 @@ built-in defaults**. The default profile directory is
 | `--stt-language CODE` | `VOICE_TUTOR_STT_LANGUAGE` | Optional ISO-639-1 language hint for transcription. |
 | `--capture-screen` | `VOICE_TUTOR_CAPTURE_SCREEN=true` | Force screenshots on every turn. |
 | `--no-capture-screen` | `VOICE_TUTOR_CAPTURE_SCREEN=false` | Disable screenshots even if the profile enables them. |
-| `--screenshot-tool TOOL` | `VOICE_TUTOR_SCREENSHOT_TOOL` | `auto` (default), `scrot`, `maim`, or `grim`. |
+| `--screenshot-tool TOOL` | `VOICE_TUTOR_SCREENSHOT_TOOL` | `auto` (default), `scrot`, `maim`, `grim`, or `portal`. |
 | `--screenshot-target TARGET` | `VOICE_TUTOR_SCREENSHOT_TARGET` | `screen` (default) or `active`. |
 | `--transcript-dir DIR` | `VOICE_TUTOR_TRANSCRIPT_DIR` | Directory for Markdown transcripts. Default: current directory. |
 | `--base-url URL` | `OPENROUTER_BASE_URL` | OpenRouter API base URL. Default: `https://openrouter.ai/api/v1`. |
@@ -330,8 +359,8 @@ Run it with `voice-tutor --profile algorithms`, or load a file directly with
 | `system_prompt` | yes | The tutor persona and behavior instructions. |
 | `model` | no | Vision LLM. Defaults to `qwen/qwen3-vl-235b-a22b-instruct`. |
 | `stt_model` | no | STT model. Defaults to `openai/whisper-large-v3`. |
-| `tts_model` | no | TTS model. Defaults to `qwen/qwen-audio-3.1-tts-next`. |
-| `voice` | no | Voice ID or speaker/tone prompt. Has a calm-tutor default. |
+| `tts_model` | no | TTS model. Defaults to the fast `qwen/qwen-audio-3.1-tts-flash`. |
+| `voice` | no | Provider voice ID (default `longanhuan_v3.1`) or a speaker/tone prompt for prompt-driven models like TTS Next. |
 | `capture_screen` | no | Attach a screenshot to each turn. Default `false` (built-in profile uses `true`). |
 | `response_language` | no | Reply language enforced in the effective system prompt, e.g. `English`. Empty or `auto` disables the rule. |
 | `reasoning_effort` | no | Empty, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. |
@@ -353,11 +382,21 @@ it is the quickest way to check what will actually be sent.
   Turns are plain text messages.
 - `capture_screen: true` captures right after you stop speaking, before STT, so
   the image matches the moment you finished explaining.
-- `--screenshot-tool auto` chooses based on the session:
-  - X11: first available of `scrot`, `maim`, `grim`.
-  - Wayland: first available of `grim`, `scrot`, `maim`.
+- `--screenshot-tool auto` chooses based on the session and falls through to
+  the next available backend if one fails:
+  - X11: `scrot`, `maim`, `grim`.
+  - Wayland GNOME/KDE: `portal` (XDG desktop portal). GNOME/KDE compositors
+    reject grim's wlroots screen-capture protocol, and scrot/maim only see
+    XWayland and produce blank images, so the portal is the only backend used
+    there. On first use GNOME may show a one-time “Allow … to take
+    screenshots?” permission dialog; accept it once.
+  - Wayland wlroots (Hyprland/Sway): `grim`, then `portal`, `scrot`, `maim`.
+  - `--screenshot-tool portal` forces the XDG portal path. The portal API takes
+    a full-screen capture; when combined with `--screenshot-target active` it
+    prints a warning and uses the full-screen image.
 - `--screenshot-target screen` (default): captures the whole screen/desktop
-  with the selected tool (`scrot -o <path>`, `maim <path>`, or `grim <path>`).
+  with the selected tool (`scrot -o <path>`, `maim <path>`, `grim <path>`, or
+  the XDG desktop portal).
   Full screen is the default because pressing Enter in the terminal makes the
   terminal the focused window; capturing only the active window would usually
   capture the terminal instead of your Excalidraw Chrome window. Keep the
@@ -458,11 +497,13 @@ The test suite covers profile resolution and YAML/JSON defaults, `.env`
 parsing/precedence and default `.env` secret loading, the OpenRouter
 request/response contract (multipart STT, vision chat with base64 data URI,
 prompt-driven and fixed-voice TTS, reasoning controls, retries, HTTP error
-mapping, redaction, timeouts), screenshot tool detection/fallbacks with fake
-`scrot`/`maim`/`grim`/`xdotool`/`hyprctl`/`swaymsg` binaries, recorder/player
-argument contracts, transcript rendering/collision handling, Ctrl+C/EOF
-behavior, and full CLI runs against a local mock OpenRouter server with fake
-`parecord`/`scrot`/`mpv` tools.
+mapping, redaction, timeouts), screenshot tool detection and fallback chains
+with fake `scrot`/`maim`/`grim`/`xdotool`/`hyprctl`/`swaymsg` binaries plus
+portal selection/response handling and the GNOME/Wayland fallback, turn
+delimiters and TTS timing output, recorder/player argument contracts,
+transcript rendering/collision handling, Ctrl+C/EOF behavior, and full CLI
+runs against a local mock OpenRouter server with fake `parecord`/`scrot`/`mpv`
+tools.
 
 ## Troubleshooting
 
@@ -478,11 +519,29 @@ behavior, and full CLI runs against a local mock OpenRouter server with fake
 - **`start parecord: executable file not found`:** install `libpulse` on Arch
   or `pulseaudio-utils` on Debian/Ubuntu, or make sure `parecord` is on `PATH`.
 - **No sound / `mpv` not found:** install `mpv`; the reply is still printed and
-  saved if playback fails.
-- **Screenshot warning, voice-only turn:** install `scrot` (X11), `maim` +
-  `xdotool` (X11), or `grim` (Wayland). On Wayland without `hyprctl`/`swaymsg`
-  active-window capture intentionally falls back to the full screen. GNOME
-  Wayland sessions may reject `grim` entirely; the tutor continues voice-only.
+  saved if playback fails. A `speech synthesis failed` warning means the TTS
+  request failed; check the model/voice pair (see the Qwen TTS bullet below).
+- **Speech starts very late / seems not to speak:** use the default
+  `qwen/qwen-audio-3.1-tts-flash` + `longanhuan_v3.1`. TTS Next is
+  prompt-driven and can take 20–35+ seconds before any audio starts; the
+  `Speaking with …` / `Playing audio (synthesized in …)` lines show where time
+  is spent. Check `--show-profile` if you previously overrode the TTS model or
+  voice.
+- **`grim failed: compositor doesn't support the screen capture protocol`:**
+  you are on GNOME/KDE (or another non-wlroots compositor). Current auto mode
+  selects the XDG desktop portal there instead of grim. Confirm
+  `xdg-desktop-portal` and `xdg-desktop-portal-gnome`/`-kde` are running and
+  installed, then run with `--screenshot-tool portal`; accept GNOME's
+  one-time screenshot permission dialog. A `portal response 2` error means
+  the request was refused, cancelled, or had no valid parent/permission;
+  check GNOME Settings → Apps → Permissions for the terminal/application you
+  launch voice-tutor from. If you explicitly forced `--screenshot-tool grim`,
+  drop that override.
+- **Other screenshot warning, voice-only turn:** install `scrot` (X11),
+  `maim` + `xdotool` (X11), `grim` + `hyprctl`/`swaymsg` (wlroots Wayland), or
+  enable `xdg-desktop-portal` (GNOME/KDE Wayland). On Wayland without
+  `hyprctl`/`swaymsg`, grim active-window capture intentionally falls back to
+  the full screen.
 - **Tutor replies in the wrong language:** the built-in profile sets
   `response_language: English`, which appends an explicit language requirement
   to the system prompt. Check `--show-profile` to confirm it is present, or set
@@ -495,9 +554,10 @@ behavior, and full CLI runs against a local mock OpenRouter server with fake
   below the silence threshold, and the English reply rule still applies.
 - **`recording too short; turn ignored`:** the recording was empty or you
   stopped before any audio was captured. Press Enter, speak, then press Enter.
-- **Qwen TTS returns 400 about `voice`:** use default
-  `qwen/qwen-audio-3.1-tts-next` (prompt-driven, no `voice` field is sent) or
-  set `tts_prompt_driven` correctly for custom prompt-driven model IDs.
+- **Qwen TTS returns 400 about `voice`:** the default Flash model expects a
+  voice ID such as `longanhuan_v3.1`; Next expects a style prompt inside
+  `input` and rejects a `voice` field (handled automatically). For custom
+  prompt-driven model IDs, set `tts_prompt_driven` appropriately.
 - **Model rejects `reasoning`:** the client retries once without it
   automatically; alternatively pass `--reasoning-effort default` to omit the
   field entirely (use `--show-profile` to confirm the effective value).

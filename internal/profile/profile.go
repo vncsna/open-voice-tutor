@@ -16,10 +16,13 @@ const (
 	DefaultModel = "qwen/qwen3-vl-235b-a22b-instruct"
 	// DefaultSTTModel is the default speech-to-text model.
 	DefaultSTTModel = "openai/whisper-large-v3"
-	// DefaultTTSModel is the default text-to-speech model.
-	DefaultTTSModel = "qwen/qwen-audio-3.1-tts-next"
-	// DefaultVoice is used when a profile omits voice.
-	DefaultVoice = "Patient, calm, encouraging tutor with clear articulation and a natural conversational pace."
+	// DefaultTTSModel is the default text-to-speech model. The Flash model
+	// responds in a few seconds, while TTS Next is prompt-driven but can take
+	// 20-35+ seconds per reply and makes voice turns feel stalled.
+	DefaultTTSModel = "qwen/qwen-audio-3.1-tts-flash"
+	// DefaultVoice is used when a profile omits voice. For fixed-voice models
+	// it is a voice identifier; for prompt-driven models it is a style prompt.
+	DefaultVoice = "longanhuan_v3.1"
 
 	// DefaultMaxTokens keeps spoken replies short unless a profile overrides it.
 	DefaultMaxTokens = 300

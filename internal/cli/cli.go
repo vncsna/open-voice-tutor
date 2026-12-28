@@ -86,7 +86,7 @@ func Run(ctx context.Context, args []string, deps Deps) int {
 		sttLanguageFlag   = fs.String("stt-language", "", "optional ISO-639-1 language hint for transcription (env: VOICE_TUTOR_STT_LANGUAGE)")
 		captureScreenFlag = fs.Bool("capture-screen", false, "force a screenshot on every turn")
 		noCaptureFlag     = fs.Bool("no-capture-screen", false, "disable screenshots even if the profile enables them")
-		toolFlag          = fs.String("screenshot-tool", "", "screenshot tool: auto, scrot, maim, or grim (env: VOICE_TUTOR_SCREENSHOT_TOOL)")
+		toolFlag          = fs.String("screenshot-tool", "", "screenshot tool: auto, scrot, maim, grim, or portal (env: VOICE_TUTOR_SCREENSHOT_TOOL)")
 		targetFlag        = fs.String("screenshot-target", "", "screenshot target: screen or active (env: VOICE_TUTOR_SCREENSHOT_TARGET)")
 		transcriptDirFlag = fs.String("transcript-dir", "", "directory for timestamped Markdown transcripts (env: VOICE_TUTOR_TRANSCRIPT_DIR)")
 		baseURLFlag       = fs.String("base-url", "", "OpenRouter API base URL (env: OPENROUTER_BASE_URL)")
@@ -398,7 +398,7 @@ Flags:
   --stt-language CODE        Optional ISO-639-1 language hint for STT
   --capture-screen           Force screenshots on every turn
   --no-capture-screen        Disable screenshots even if the profile enables them
-  --screenshot-tool TOOL     auto, scrot, maim, or grim (default: auto)
+  --screenshot-tool TOOL     auto, scrot, maim, grim, or portal (default: auto)
   --screenshot-target TARGET screen or active (default: screen)
   --transcript-dir DIR       Where to write timestamped transcripts (default: .)
   --base-url URL             OpenRouter API base URL (default: %s)
@@ -437,6 +437,6 @@ Examples:
   voice-tutor --model qwen/qwen4-35b-a3b --reasoning-effort low
   voice-tutor --stt-model qwen/qwen-audio-3.1-asr-flash
   voice-tutor --tts-model qwen/qwen-audio-3.1-tts-flash --voice longanhuan_v3.1
-  voice-tutor --profile ./my-tutor.yaml --screenshot-tool grim --screenshot-target screen
+  voice-tutor --profile ./my-tutor.yaml --screenshot-tool portal --screenshot-target screen
 `, Version, profile.DefaultID, profile.DefaultModel, profile.DefaultSTTModel, profile.DefaultTTSModel, openrouter.DefaultBaseURL, defaultTimeout)
 }

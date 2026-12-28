@@ -25,6 +25,8 @@ const (
 	// maxImageBytes mirrors the practical request limit for a screenshot
 	// attached as a base64 data URI.
 	maxImageBytes = 20 << 20
+	// turnRuleWidth is the width of the separator framing each conversation turn.
+	turnRuleWidth = 64
 )
 
 // AI is the subset of the OpenRouter client used by the engine.
@@ -149,7 +151,11 @@ func (e *Engine) Run(ctx context.Context) error {
 		if ctx.Err() != nil {
 			break
 		}
+		beforeTurns := len(e.turns)
 		e.handleTurn(ctx)
+		if len(e.turns) > beforeTurns {
+			e.printTurnEnd()
+		}
 		if ctx.Err() != nil {
 			break
 		}
@@ -174,6 +180,19 @@ func (e *Engine) printBanner() {
 		e.printf("Screen context: off\n")
 	}
 	e.printf("Press Ctrl+C to finish and save the transcript.\n\n")
+}
+
+// printTurnStart frames the beginning of a new exchange so it is obvious where
+// a new chat turn begins in a scrolling terminal.
+func (e *Engine) printTurnStart(number int) {
+	rule := strings.Repeat("━", turnRuleWidth)
+	e.printf("\n%s\nTurn %d\n%s\n", rule, number, rule)
+}
+
+// printTurnEnd closes the visual frame after the reply has been spoken (or a
+// reply attempt has failed).
+func (e *Engine) printTurnEnd() {
+	e.printf("%s\n\n", strings.Repeat("─", turnRuleWidth))
 }
 
 func (e *Engine) handleTurn(ctx context.Context) {
@@ -261,8 +280,6 @@ func (e *Engine) handleTurn(ctx context.Context) {
 		e.printf("No speech detected; turn ignored.\n")
 		return
 	}
-	e.printf("You: %s\n", text)
-
 	turn := Turn{
 		At:              e.opts.Now(),
 		User:            text,
@@ -271,6 +288,8 @@ func (e *Engine) handleTurn(ctx context.Context) {
 	}
 	e.turns = append(e.turns, turn)
 	turnIndex := len(e.turns) - 1
+	e.printTurnStart(len(e.turns))
+	e.printf("You: %s\n", text)
 
 	messages := make([]openrouter.ChatMessage, 0, len(e.history)+2)
 	messages = append(messages, openrouter.ChatMessage{Role: "system", Content: e.opts.Profile.EffectiveSystemPrompt()})
@@ -313,7 +332,8 @@ func (e *Engine) handleTurn(ctx context.Context) {
 	)
 	e.printf("Tutor: %s\n", reply)
 
-	e.printf("Speaking…\n")
+	e.printf("Speaking with %s…\n", e.opts.Profile.TTSModel)
+	ttsStarted := time.Now()
 	audio, err := e.opts.Client.Speak(ctx, openrouter.SpeechRequest{
 		Model:        e.opts.Profile.TTSModel,
 		Text:         reply,
@@ -328,6 +348,7 @@ func (e *Engine) handleTurn(ctx context.Context) {
 		e.warnf("speech synthesis failed: %v", err)
 		return
 	}
+	e.printf("Playing audio (synthesized in %s)…\n", time.Since(ttsStarted).Round(100*time.Millisecond))
 	mp3Path := filepath.Join(turnDir, "reply.mp3")
 	if err := os.WriteFile(mp3Path, audio, 0o600); err != nil {
 		e.warnf("could not write reply audio: %v", err)

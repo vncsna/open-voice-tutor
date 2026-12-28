@@ -331,7 +331,7 @@ func TestRunSingleTurnWithScreenshot(t *testing.T) {
 		t.Fatalf("speak calls = %d, want 1", len(h.client.speakReqs))
 	}
 	speechReq := h.client.speakReqs[0]
-	if speechReq.Model != h.profile.TTSModel || speechReq.Text != reply || speechReq.Voice != h.profile.Voice || !speechReq.PromptDriven {
+	if speechReq.Model != h.profile.TTSModel || speechReq.Text != reply || speechReq.Voice != h.profile.Voice || speechReq.PromptDriven {
 		t.Errorf("speech request = %+v", speechReq)
 	}
 	if len(h.player.played) != 1 || string(h.player.played[0]) != "fake-mp3-audio" {
@@ -348,8 +348,13 @@ func TestRunSingleTurnWithScreenshot(t *testing.T) {
 		"Voice Tutor — System Design Tutor",
 		"System Design Tutor",
 		"Screen context: on (auto, target: active)",
+		strings.Repeat("━", turnRuleWidth) + "\nTurn 1\n" + strings.Repeat("━", turnRuleWidth),
 		"You: We put a load balancer in front of the API.",
+		"Asking qwen/qwen3-vl-235b-a22b-instruct (screen attached)…",
 		"Tutor: " + reply,
+		"Speaking with qwen/qwen-audio-3.1-tts-flash…",
+		"Playing audio (synthesized in ",
+		strings.Repeat("─", turnRuleWidth),
 		"Transcript saved to",
 	} {
 		if !strings.Contains(out, want) {
@@ -372,7 +377,7 @@ func TestRunSingleTurnWithScreenshot(t *testing.T) {
 		"- **Profile:** System Design Tutor (`system-design`)",
 		"- **LLM model:** `qwen/qwen3-vl-235b-a22b-instruct`",
 		"- **STT model:** `openai/whisper-large-v3`",
-		"- **TTS model:** `qwen/qwen-audio-3.1-tts-next`",
+		"- **TTS model:** `qwen/qwen-audio-3.1-tts-flash`",
 		"- **Screen context:** enabled (auto, target: active)",
 		"- **Turns:** 1",
 		"## Turn 1 — 12:00:01",

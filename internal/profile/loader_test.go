@@ -31,8 +31,8 @@ func TestResolveBuiltinSystemDesign(t *testing.T) {
 	if p.TTSModel != DefaultTTSModel {
 		t.Errorf("TTSModel = %q, want %q", p.TTSModel, DefaultTTSModel)
 	}
-	if p.Voice == "" {
-		t.Error("Voice is empty")
+	if p.Voice != "longanhuan_v3.1" {
+		t.Errorf("Voice = %q, want longanhuan_v3.1", p.Voice)
 	}
 	if p.Source != "built-in" {
 		t.Errorf("Source = %q, want built-in", p.Source)
@@ -42,8 +42,11 @@ func TestResolveBuiltinSystemDesign(t *testing.T) {
 			t.Errorf("system prompt missing %q:\n%s", want, p.SystemPrompt)
 		}
 	}
-	if !p.PromptDrivenTTS() {
-		t.Error("qwen qwen-audio-3.1-tts-next should be detected as prompt-driven")
+	if p.TTSModel != "qwen/qwen-audio-3.1-tts-flash" {
+		t.Errorf("TTSModel = %q, want fast Flash default", p.TTSModel)
+	}
+	if p.PromptDrivenTTS() {
+		t.Error("fast fixed-voice Flash TTS should not be treated as prompt-driven")
 	}
 	if got := p.EffectiveTemperature(); got != 0.4 {
 		t.Errorf("EffectiveTemperature = %v, want 0.4", got)

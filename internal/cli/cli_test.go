@@ -293,18 +293,16 @@ func TestRunEndToEndWithFakeToolsAndMockServer(t *testing.T) {
 		t.Errorf("image URL does not start with PNG data URI: %.60s", imageURL)
 	}
 
-	// Speech payload: Qwen prompt-driven TTS with the style prompt in input.
-	if mock.speechBody["model"] != "qwen/qwen-audio-3.1-tts-next" || mock.speechBody["response_format"] != "mp3" {
+	// Speech payload: the fast fixed-voice Qwen Flash model gets the reply text
+	// and its voice ID.
+	if mock.speechBody["model"] != "qwen/qwen-audio-3.1-tts-flash" || mock.speechBody["response_format"] != "mp3" {
 		t.Errorf("speech body = %#v", mock.speechBody)
 	}
-	if _, exists := mock.speechBody["voice"]; exists {
-		t.Errorf("qwen tts-next must not receive voice field: %#v", mock.speechBody["voice"])
+	if mock.speechBody["voice"] != "longanhuan_v3.1" {
+		t.Errorf("speech voice = %v, want longanhuan_v3.1", mock.speechBody["voice"])
 	}
-	speechInput := mock.speechBody["input"].(string)
-	for _, want := range []string{"Patient, calm, encouraging tutor", mock.reply} {
-		if !strings.Contains(speechInput, want) {
-			t.Errorf("speech input missing %q: %q", want, speechInput)
-		}
+	if mock.speechBody["input"] != mock.reply {
+		t.Errorf("speech input = %q, want plain reply %q", mock.speechBody["input"], mock.reply)
 	}
 
 	// External tools were called as required. The default target is the full
@@ -416,7 +414,7 @@ func TestShowProfileDefaultsAndPrecedence(t *testing.T) {
 	if base["id"] != "system-design" || base["source"] != "built-in" {
 		t.Errorf("identity = %v / %v", base["id"], base["source"])
 	}
-	if base["model"] != "qwen/qwen3-vl-235b-a22b-instruct" || base["stt_model"] != "openai/whisper-large-v3" || base["tts_model"] != "qwen/qwen-audio-3.1-tts-next" {
+	if base["model"] != "qwen/qwen3-vl-235b-a22b-instruct" || base["stt_model"] != "openai/whisper-large-v3" || base["tts_model"] != "qwen/qwen-audio-3.1-tts-flash" {
 		t.Errorf("models = %v / %v / %v", base["model"], base["stt_model"], base["tts_model"])
 	}
 	if base["capture_screen"] != true || base["reasoning_effort"] != "none" {
