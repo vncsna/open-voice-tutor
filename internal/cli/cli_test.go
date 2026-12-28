@@ -74,7 +74,8 @@ func delayedStopStdin(t *testing.T, logPath string) io.Reader {
 	pr, pw := io.Pipe()
 	go func() {
 		defer pw.Close()
-		if _, err := io.WriteString(pw, "\n"); err != nil {
+		// Accept the highlighted tutor, then start recording.
+		if _, err := io.WriteString(pw, "\n\n"); err != nil {
 			return
 		}
 		deadline := time.Now().Add(3 * time.Second)

@@ -5,6 +5,8 @@ through a problem, the tutor optionally looks at your screen, and it answers
 out loud through [OpenRouter](https://openrouter.ai). The engine is generic and
 profile-driven; the first built-in profile is **System Design Tutor**, designed
 for reviewing an Excalidraw diagram in Chrome while you explain it.
+The built-in **Behavioral Interview Tutor** practices spoken interview answers
+and provides STAR-based feedback.
 
 - **Push-to-talk:** press Space to record, Space again to stop (`parecord`,
   16 kHz mono WAV), hear the reply through `mpv`.
@@ -78,15 +80,26 @@ export OPENROUTER_API_KEY="sk-or-..."
    default because the terminal may be the active window; arrange
    the terminal so it does not cover the diagram (see
    [Screen capture behavior](#screen-capture-behavior) for active-window mode).
-2. Press **Space** to start recording and explain your design.
-3. Press **Space** again to stop. The tutor captures the screen, transcribes
+2. Choose a tutor with **↑/↓** and press **Enter**. The default is System
+   Design Tutor. `--profile NAME` highlights that tutor initially.
+3. Press **Space** to start recording and explain your design.
+4. Press **Space** again to stop. The tutor captures the screen, transcribes
    your speech, asks the vision model, and speaks the reply.
-4. Repeat. Use **↑/↓** to scroll. Press **Q** or **Ctrl+C** to exit and save
+5. Repeat. Use **↑/↓** to scroll. Press **Q** or **Ctrl+C** to exit and save
    the transcript.
 
 For the original text interface, use `./voice-tutor --cli` or
-`make run ARGS="--cli"`. In text mode, press Enter to start and stop recording.
+`make run ARGS="--cli"`. In text mode, choose a tutor by number, then press
+Enter to start and stop recording.
 Help, version and profile inspection commands print directly to the terminal.
+
+### Behavioral interview practice
+
+Run `make run ARGS="--profile behavioral-interview"` or
+`./voice-tutor --profile behavioral-interview`. Screen capture is off by default.
+Press Space and say “Start a behavioral interview.” Answer each question aloud.
+For an interview without immediate feedback, say “Run a mock interview and
+give me feedback at the end.” You can also ask for coaching on a specific story.
 
 Example text interface output:
 
@@ -369,7 +382,7 @@ Run it with `voice-tutor --profile algorithms`, or load a file directly with
 | `stt_model` | no | STT model. Defaults to `openai/whisper-large-v3`. |
 | `tts_model` | no | TTS model. Defaults to the fast `qwen/qwen-audio-3.1-tts-flash`. |
 | `voice` | no | Provider voice ID (default `longanhuan_v3.1`) or a speaker/tone prompt for prompt-driven models like TTS Next. |
-| `capture_screen` | no | Attach a screenshot to each turn. Default `false` (built-in profile uses `true`). |
+| `capture_screen` | no | Attach a screenshot to each turn. Default `false` (System Design uses `true`). |
 | `response_language` | no | Reply language enforced in the effective system prompt, e.g. `English`. Empty or `auto` disables the rule. |
 | `reasoning_effort` | no | Empty, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. |
 | `max_tokens` | no | Reply token budget. Default `300`; must be positive. |

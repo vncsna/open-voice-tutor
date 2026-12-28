@@ -2,6 +2,7 @@
 package cli
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
@@ -166,42 +167,45 @@ func Run(ctx context.Context, args []string, deps Deps) int {
 		return 1
 	}
 
-	// Overrides: flag > environment > profile > built-in default.
-	if v := firstNonEmpty(*modelFlag, getenv("VOICE_TUTOR_MODEL"), getenv("OPENROUTER_MODEL")); v != "" {
-		p.Model = strings.TrimSpace(v)
-	}
-	if v := firstNonEmpty(*sttModelFlag, getenv("VOICE_TUTOR_STT_MODEL")); v != "" {
-		p.STTModel = strings.TrimSpace(v)
-	}
-	if v := firstNonEmpty(*ttsModelFlag, getenv("VOICE_TUTOR_TTS_MODEL")); v != "" {
-		p.TTSModel = strings.TrimSpace(v)
-	}
-	if v := firstNonEmpty(*voiceFlag, getenv("VOICE_TUTOR_VOICE")); v != "" {
-		p.Voice = strings.TrimSpace(v)
-	}
-	if v := firstNonEmpty(*reasoningFlag, getenv("VOICE_TUTOR_REASONING_EFFORT")); v != "" {
-		p.ReasoningEffort = profile.NormalizeReasoningEffort(v)
-	}
-	if v := firstNonEmpty(*sttLanguageFlag, getenv("VOICE_TUTOR_STT_LANGUAGE")); v != "" {
-		p.STTLanguage = strings.TrimSpace(v)
-	}
-
-	if visited["capture-screen"] {
-		p.CaptureScreen = *captureScreenFlag
-	} else if visited["no-capture-screen"] {
-		p.CaptureScreen = !*noCaptureFlag
-	} else if v := strings.TrimSpace(getenv("VOICE_TUTOR_CAPTURE_SCREEN")); v != "" {
-		parsed, parseErr := parseBool(v)
-		if parseErr != nil {
-			fmt.Fprintf(deps.Stderr, "error: invalid VOICE_TUTOR_CAPTURE_SCREEN %q (use true or false)\n", v)
-			return 2
+	configure := func(p *profile.Profile) error {
+		// Overrides: flag > environment > profile > built-in default.
+		if v := firstNonEmpty(*modelFlag, getenv("VOICE_TUTOR_MODEL"), getenv("OPENROUTER_MODEL")); v != "" {
+			p.Model = strings.TrimSpace(v)
 		}
-		p.CaptureScreen = parsed
-	}
+		if v := firstNonEmpty(*sttModelFlag, getenv("VOICE_TUTOR_STT_MODEL")); v != "" {
+			p.STTModel = strings.TrimSpace(v)
+		}
+		if v := firstNonEmpty(*ttsModelFlag, getenv("VOICE_TUTOR_TTS_MODEL")); v != "" {
+			p.TTSModel = strings.TrimSpace(v)
+		}
+		if v := firstNonEmpty(*voiceFlag, getenv("VOICE_TUTOR_VOICE")); v != "" {
+			p.Voice = strings.TrimSpace(v)
+		}
+		if v := firstNonEmpty(*reasoningFlag, getenv("VOICE_TUTOR_REASONING_EFFORT")); v != "" {
+			p.ReasoningEffort = profile.NormalizeReasoningEffort(v)
+		}
+		if v := firstNonEmpty(*sttLanguageFlag, getenv("VOICE_TUTOR_STT_LANGUAGE")); v != "" {
+			p.STTLanguage = strings.TrimSpace(v)
+		}
 
-	// Re-validate after CLI/environment overrides.
-	p.Normalize()
-	if err := p.Validate(); err != nil {
+		if visited["capture-screen"] {
+			p.CaptureScreen = *captureScreenFlag
+		} else if visited["no-capture-screen"] {
+			p.CaptureScreen = !*noCaptureFlag
+		} else if v := strings.TrimSpace(getenv("VOICE_TUTOR_CAPTURE_SCREEN")); v != "" {
+			parsed, parseErr := parseBool(v)
+			if parseErr != nil {
+				return fmt.Errorf("invalid VOICE_TUTOR_CAPTURE_SCREEN %q (use true or false)", v)
+			}
+			p.CaptureScreen = parsed
+		}
+
+		// Re-validate after CLI/environment overrides.
+		p.Normalize()
+		return p.Validate()
+
+	}
+	if err := configure(&p); err != nil {
 		fmt.Fprintf(deps.Stderr, "error: %v\n", err)
 		return 2
 	}
@@ -227,6 +231,46 @@ func Run(ctx context.Context, args []string, deps Deps) int {
 	if apiKey == "" {
 		fmt.Fprintf(deps.Stderr, "error: OPENROUTER_API_KEY is not set. Export it or add it to %s (or pass --env-file PATH).\n", envFilePath)
 		return 1
+	}
+
+	// Offer all available tutors on every interactive launch. A requested
+	// profile is highlighted, including profiles supplied as direct paths.
+	tutors := loader.List()
+	found := false
+	for _, item := range tutors {
+		if item.ID == p.ID {
+			found = true
+			break
+		}
+	}
+	if !found {
+		tutors = append(tutors, profile.Summary{ID: p.ID, Name: p.DisplayName(), Description: p.Description, Source: p.Source})
+	}
+	var selected string
+	if *cliFlag {
+		reader := bufio.NewReader(deps.Stdin)
+		selected, err = tui.SelectText(reader, deps.Stdout, tutors, p.ID)
+		deps.Stdin = reader
+	} else {
+		selected, err = tui.Select(ctx, deps.Stdin, deps.Stdout, tutors, p.ID)
+	}
+	if err != nil {
+		if errors.Is(err, tui.ErrSelectionCanceled) {
+			return 0
+		}
+		fmt.Fprintf(deps.Stderr, "error: %v\n", err)
+		return 1
+	}
+	if selected != p.ID {
+		p, err = loader.Resolve(selected)
+		if err != nil {
+			fmt.Fprintf(deps.Stderr, "error: %v\n", err)
+			return 1
+		}
+		if err := configure(&p); err != nil {
+			fmt.Fprintf(deps.Stderr, "error: %v\n", err)
+			return 2
+		}
 	}
 
 	client := openrouter.NewClient(apiKey, baseURL, timeout)
