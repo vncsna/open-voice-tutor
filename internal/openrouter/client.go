@@ -111,6 +111,14 @@ type ChatRequest struct {
 	Temperature     *float64
 }
 
+// ChatResult is a chat completion reply together with its stop reason.
+// FinishReason is "length" when the model hit MaxTokens and the text was cut
+// off; callers can continue the reply in that case.
+type ChatResult struct {
+	Text         string
+	FinishReason string
+}
+
 // SpeechRequest is the input to /audio/speech.
 type SpeechRequest struct {
 	Model        string
@@ -242,12 +250,23 @@ func (c *Client) Transcribe(ctx context.Context, in TranscriptionRequest) (strin
 	return strings.TrimSpace(parsed.Text), nil
 }
 
-// Chat sends a non-streaming chat completion request. Vision content is
-// supplied by the caller through ChatMessage content parts.
+// Chat sends a non-streaming chat completion request and returns the trimmed
+// reply text. Vision content is supplied by the caller through ChatMessage
+// content parts.
 func (c *Client) Chat(ctx context.Context, in ChatRequest) (string, error) {
-	reply, err := c.chatOnce(ctx, in)
+	result, err := c.ChatCompletion(ctx, in)
+	if err != nil {
+		return "", err
+	}
+	return result.Text, nil
+}
+
+// ChatCompletion is Chat with the provider's finish_reason preserved, so the
+// engine can detect and continue replies cut off by the output token limit.
+func (c *Client) ChatCompletion(ctx context.Context, in ChatRequest) (ChatResult, error) {
+	result, err := c.chatOnce(ctx, in)
 	if err == nil {
-		return reply, nil
+		return result, nil
 	}
 	// Be forgiving when a model/provider rejects the reasoning control:
 	// retry once without it so a voice turn is not lost.
@@ -257,13 +276,13 @@ func (c *Client) Chat(ctx context.Context, in ChatRequest) (string, error) {
 		strings.Contains(strings.ToLower(apiErr.Detail), "reasoning") {
 		retry := in
 		retry.ReasoningEffort = ""
-		retryReply, retryErr := c.chatOnce(ctx, retry)
+		retryResult, retryErr := c.chatOnce(ctx, retry)
 		if retryErr == nil {
-			return retryReply, nil
+			return retryResult, nil
 		}
-		return "", retryErr
+		return ChatResult{}, retryErr
 	}
-	return "", err
+	return ChatResult{}, err
 }
 
 type reasoningConfig struct {
@@ -292,12 +311,12 @@ type chatPayload struct {
 	Reasoning   *reasoningConfig `json:"reasoning,omitempty"`
 }
 
-func (c *Client) chatOnce(ctx context.Context, in ChatRequest) (string, error) {
+func (c *Client) chatOnce(ctx context.Context, in ChatRequest) (ChatResult, error) {
 	if strings.TrimSpace(in.Model) == "" {
-		return "", &Error{Kind: "request", Message: "chat model is empty"}
+		return ChatResult{}, &Error{Kind: "request", Message: "chat model is empty"}
 	}
 	if len(in.Messages) == 0 {
-		return "", &Error{Kind: "request", Message: "chat request has no messages"}
+		return ChatResult{}, &Error{Kind: "request", Message: "chat request has no messages"}
 	}
 	payload := chatPayload{
 		Model:       in.Model,
@@ -308,30 +327,30 @@ func (c *Client) chatOnce(ctx context.Context, in ChatRequest) (string, error) {
 	}
 	body, err := json.Marshal(payload)
 	if err != nil {
-		return "", fmt.Errorf("encode chat request: %w", err)
+		return ChatResult{}, fmt.Errorf("encode chat request: %w", err)
 	}
 
 	reqCtx, cancel := c.requestContext(ctx)
 	defer cancel()
 	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, c.endpoint("/chat/completions"), bytes.NewReader(body))
 	if err != nil {
-		return "", fmt.Errorf("build chat request: %w", err)
+		return ChatResult{}, fmt.Errorf("build chat request: %w", err)
 	}
 	c.setHeaders(req)
 	req.Header.Set("Content-Type", "application/json")
 
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return "", transportError(reqCtx, c.timeout, err)
+		return ChatResult{}, transportError(reqCtx, c.timeout, err)
 	}
 	defer resp.Body.Close()
 	if err := c.checkStatus(resp); err != nil {
-		return "", err
+		return ChatResult{}, err
 	}
 
 	raw, err := readLimited(resp.Body)
 	if err != nil {
-		return "", &Error{Kind: "network", Message: fmt.Sprintf("read chat response: %v", err)}
+		return ChatResult{}, &Error{Kind: "network", Message: fmt.Sprintf("read chat response: %v", err)}
 	}
 
 	var parsed struct {
@@ -345,30 +364,31 @@ func (c *Client) chatOnce(ctx context.Context, in ChatRequest) (string, error) {
 		Error json.RawMessage `json:"error"`
 	}
 	if err := json.Unmarshal(raw, &parsed); err != nil {
-		return "", &Error{Kind: "response", Message: fmt.Sprintf("invalid chat response: %v", err)}
+		return ChatResult{}, &Error{Kind: "response", Message: fmt.Sprintf("invalid chat response: %v", err)}
 	}
 	if len(parsed.Error) > 0 && string(parsed.Error) != "null" {
 		if detail := errorDetailFromJSON(raw); detail != "" {
 			detail = c.redact(detail)
-			return "", &Error{Kind: "response", Detail: detail, Message: "OpenRouter returned an error: " + detail}
+			return ChatResult{}, &Error{Kind: "response", Detail: detail, Message: "OpenRouter returned an error: " + detail}
 		}
 	}
 	if len(parsed.Choices) == 0 {
-		return "", &Error{Kind: "response", Message: "OpenRouter returned no choices"}
+		return ChatResult{}, &Error{Kind: "response", Message: "OpenRouter returned no choices"}
 	}
 	choice := parsed.Choices[0]
 	text := strings.TrimSpace(extractMessageContent(choice.Message.Content))
+	finishReason := strings.TrimSpace(choice.FinishReason)
 	if text == "" {
 		if choice.Message.Refusal != nil && strings.TrimSpace(*choice.Message.Refusal) != "" {
 			refusal := c.redact(strings.TrimSpace(*choice.Message.Refusal))
-			return "", &Error{Kind: "response", Detail: refusal, Message: "model refused the request: " + refusal}
+			return ChatResult{}, &Error{Kind: "response", Detail: refusal, Message: "model refused the request: " + refusal}
 		}
-		if reason := strings.TrimSpace(choice.FinishReason); reason != "" {
-			return "", &Error{Kind: "response", Detail: reason, Message: fmt.Sprintf("model returned an empty reply (finish_reason: %s)", reason)}
+		if finishReason != "" {
+			return ChatResult{}, &Error{Kind: "response", Detail: finishReason, Message: fmt.Sprintf("model returned an empty reply (finish_reason: %s)", finishReason)}
 		}
-		return "", &Error{Kind: "response", Message: "model returned an empty reply"}
+		return ChatResult{}, &Error{Kind: "response", Message: "model returned an empty reply"}
 	}
-	return text, nil
+	return ChatResult{Text: text, FinishReason: finishReason}, nil
 }
 
 // extractMessageContent handles both a plain string content and an array of

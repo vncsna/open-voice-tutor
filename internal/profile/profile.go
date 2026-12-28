@@ -24,8 +24,10 @@ const (
 	// it is a voice identifier; for prompt-driven models it is a style prompt.
 	DefaultVoice = "longanhuan_v3.1"
 
-	// DefaultMaxTokens keeps spoken replies short unless a profile overrides it.
-	DefaultMaxTokens = 300
+	// DefaultMaxTokens leaves enough headroom for a complete explanation or
+	// code example. Brevity comes from the profile prompt, not a hard cut;
+	// replies that still hit the limit are continued automatically.
+	DefaultMaxTokens = 1200
 	// DefaultTemperature is the default sampling temperature.
 	DefaultTemperature = 0.4
 

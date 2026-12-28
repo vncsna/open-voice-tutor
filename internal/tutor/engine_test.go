@@ -27,6 +27,7 @@ type fakeClient struct {
 
 	transcribeFn func(ctx context.Context, in openrouter.TranscriptionRequest) (string, error)
 	chatFn       func(ctx context.Context, in openrouter.ChatRequest) (string, error)
+	chatResultFn func(ctx context.Context, in openrouter.ChatRequest) (openrouter.ChatResult, error)
 	speakFn      func(ctx context.Context, in openrouter.SpeechRequest) ([]byte, error)
 
 	transcribeReqs []openrouter.TranscriptionRequest
@@ -44,14 +45,18 @@ func (f *fakeClient) Transcribe(ctx context.Context, in openrouter.Transcription
 	return "default transcript", nil
 }
 
-func (f *fakeClient) Chat(ctx context.Context, in openrouter.ChatRequest) (string, error) {
+func (f *fakeClient) ChatCompletion(ctx context.Context, in openrouter.ChatRequest) (openrouter.ChatResult, error) {
 	f.mu.Lock()
 	f.chatReqs = append(f.chatReqs, in)
 	f.mu.Unlock()
-	if f.chatFn != nil {
-		return f.chatFn(ctx, in)
+	if f.chatResultFn != nil {
+		return f.chatResultFn(ctx, in)
 	}
-	return "default reply", nil
+	if f.chatFn != nil {
+		text, err := f.chatFn(ctx, in)
+		return openrouter.ChatResult{Text: text, FinishReason: "stop"}, err
+	}
+	return openrouter.ChatResult{Text: "default reply", FinishReason: "stop"}, nil
 }
 
 func (f *fakeClient) Speak(ctx context.Context, in openrouter.SpeechRequest) ([]byte, error) {
@@ -301,7 +306,7 @@ func TestRunSingleTurnWithScreenshot(t *testing.T) {
 	if chatReq.Model != h.profile.Model {
 		t.Errorf("chat model = %q, want %q", chatReq.Model, h.profile.Model)
 	}
-	if chatReq.ReasoningEffort != "none" || chatReq.MaxTokens != 300 {
+	if chatReq.ReasoningEffort != "none" || chatReq.MaxTokens != 1200 {
 		t.Errorf("chat generation settings: reasoning=%q max_tokens=%d", chatReq.ReasoningEffort, chatReq.MaxTokens)
 	}
 	if chatReq.Temperature == nil || *chatReq.Temperature != 0.4 {
@@ -827,6 +832,137 @@ type signalReader struct {
 func (s *signalReader) Read(p []byte) (int, error) {
 	s.once.Do(func() { close(s.started) })
 	return s.r.Read(p)
+}
+
+func TestRunContinuesTruncatedReply(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	chatCalls := 0
+	firstPart := "Wait — let's check if"
+	secondPart := "check if the expected output matches, then [[0,5], [1,3], [2,4]] is also valid."
+	fullReply := "Wait — let's check if the expected output matches, then [[0,5], [1,3], [2,4]] is also valid."
+	h.client.chatResultFn = func(ctx context.Context, in openrouter.ChatRequest) (openrouter.ChatResult, error) {
+		chatCalls++
+		if chatCalls == 1 {
+			return openrouter.ChatResult{Text: firstPart, FinishReason: "length"}, nil
+		}
+		return openrouter.ChatResult{Text: secondPart, FinishReason: "stop"}, nil
+	}
+	if err := h.engine.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(h.client.chatReqs) != 2 {
+		t.Fatalf("chat calls = %d, want 2 (initial + continuation)", len(h.client.chatReqs))
+	}
+	second := h.client.chatReqs[1]
+	if len(second.Messages) != 4 {
+		t.Fatalf("continuation messages len = %d, want 4: %+v", len(second.Messages), second.Messages)
+	}
+	if second.Messages[2].Role != "assistant" || second.Messages[2].Content != firstPart {
+		t.Errorf("continuation partial assistant = %+v", second.Messages[2])
+	}
+	if second.Messages[3].Role != "user" || second.Messages[3].Content != continuationPrompt {
+		t.Errorf("continuation prompt = %+v", second.Messages[3])
+	}
+	if second.MaxTokens != 1200 || second.Model != h.profile.Model {
+		t.Errorf("continuation should retain generation settings, got model=%q max_tokens=%d", second.Model, second.MaxTokens)
+	}
+	if len(h.client.speakReqs) != 1 || h.client.speakReqs[0].Text != fullReply {
+		t.Errorf("TTS should speak the complete stitched reply, got %+v", h.client.speakReqs)
+	}
+	if !strings.Contains(h.stdout.String(), "Reply hit the output limit; continuing…") {
+		t.Errorf("stdout missing continuation notice:\n%s", h.stdout.String())
+	}
+	if h.stderr.Len() != 0 {
+		t.Errorf("unexpected stderr: %s", h.stderr.String())
+	}
+	transcript := h.readTranscript(t)
+	for _, want := range []string{
+		"- **Turns:** 1",
+		"> " + fullReply,
+	} {
+		if !strings.Contains(transcript, want) {
+			t.Errorf("transcript missing %q:\n%s", want, transcript)
+		}
+	}
+}
+
+func TestRunContinuesMultipleTimesUpToLimit(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	parts := []string{"Part one.", "Part two.", "Part three.", "Part four."}
+	chatCalls := 0
+	h.client.chatResultFn = func(ctx context.Context, in openrouter.ChatRequest) (openrouter.ChatResult, error) {
+		idx := chatCalls
+		chatCalls++
+		text := parts[idx]
+		return openrouter.ChatResult{Text: text, FinishReason: "length"}, nil
+	}
+	if err := h.engine.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(h.client.chatReqs) != 1+maxChatContinuations {
+		t.Fatalf("chat calls = %d, want %d", len(h.client.chatReqs), 1+maxChatContinuations)
+	}
+	wantReply := "Part one. Part two. Part three. Part four."
+	if len(h.client.speakReqs) != 1 || h.client.speakReqs[0].Text != wantReply {
+		t.Errorf("spoken reply = %+v, want %q", h.client.speakReqs, wantReply)
+	}
+	if !strings.Contains(h.stderr.String(), "reply may still be truncated after 3 continuation attempts") {
+		t.Errorf("stderr missing final truncation warning: %s", h.stderr.String())
+	}
+	if !strings.Contains(h.readTranscript(t), "> "+wantReply) {
+		t.Errorf("transcript missing assembled reply")
+	}
+}
+
+func TestRunContinuationFailureKeepsPartialReply(t *testing.T) {
+	h := newHarness(t, nil, nil)
+	chatCalls := 0
+	h.client.chatResultFn = func(ctx context.Context, in openrouter.ChatRequest) (openrouter.ChatResult, error) {
+		chatCalls++
+		if chatCalls == 1 {
+			return openrouter.ChatResult{Text: "Partial answer", FinishReason: "length"}, nil
+		}
+		return openrouter.ChatResult{}, errors.New("continuation upstream failed")
+	}
+	if err := h.engine.Run(context.Background()); err != nil {
+		t.Fatalf("Run: %v", err)
+	}
+	if len(h.client.chatReqs) != 2 {
+		t.Fatalf("chat calls = %d, want 2", len(h.client.chatReqs))
+	}
+	if len(h.client.speakReqs) != 1 || h.client.speakReqs[0].Text != "Partial answer" {
+		t.Errorf("partial reply should still be spoken, got %+v", h.client.speakReqs)
+	}
+	if !strings.Contains(h.stderr.String(), "could not continue truncated reply: continuation upstream failed") {
+		t.Errorf("stderr = %s", h.stderr.String())
+	}
+	transcript := h.readTranscript(t)
+	if !strings.Contains(transcript, "> Partial answer") || !strings.Contains(transcript, "- **Turns:** 1") {
+		t.Errorf("transcript should preserve the partial reply:\n%s", transcript)
+	}
+}
+
+func TestAppendContinuation(t *testing.T) {
+	cases := []struct {
+		name, existing, next, want string
+	}{
+		{"overlap words", "Because COUNT", "COUNT(c.post_id) counts likes.", "Because COUNT(c.post_id) counts likes."},
+		{"overlap sentence", "Let's check if the expected output", "expected output is valid.", "Let's check if the expected output is valid."},
+		{"word boundary fallback", "Wait — let's check if", "the expected output matches.", "Wait — let's check if the expected output matches."},
+		{"parenthesis after word", "The result is", "(c.post_id)", "The result is (c.post_id)"},
+		{"closing punctuation attached", "The result is (", "c.post_id)", "The result is (c.post_id)"},
+		{"closing punctuation", "The value is 42", ". Next question.", "The value is 42. Next question."},
+		{"empty existing", "", "continued", "continued"},
+		{"empty next", "existing", "   ", "existing"},
+		{"trims whitespace", "existing text   \n", "  continued text", "existing text continued text"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := appendContinuation(tc.existing, tc.next); got != tc.want {
+				t.Errorf("appendContinuation(%q, %q) = %q, want %q", tc.existing, tc.next, got, tc.want)
+			}
+		})
+	}
 }
 
 func TestRunContextCancelWhileWaitingSavesTranscript(t *testing.T) {

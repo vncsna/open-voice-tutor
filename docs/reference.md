@@ -158,7 +158,10 @@ dashboard.
    ]
    ```
    Earlier turns are replayed as text only, so old screenshots are not
-   re-uploaded on every turn.
+   re-uploaded on every turn. If the response ends with
+   `finish_reason: "length"`, the model hit `max_tokens`; the engine asks it to
+   continue from the cutoff and stitches the pieces together (up to three
+   continuations) before showing or speaking the reply.
 7. TTS sends the reply to `POST /audio/speech` with `response_format: "mp3"`.
    The default `qwen/qwen-audio-3.1-tts-flash` with voice `longanhuan_v3.1`
    usually returns in a few seconds (TTS Next can take 20–35+ seconds per
@@ -184,8 +187,14 @@ defines:
 | `capture_screen` | `true` |
 | `response_language` | `English` |
 | `reasoning_effort` | `none` |
-| `max_tokens` | `300` |
+| `max_tokens` | `1200` |
 | `temperature` | `0.4` |
+
+The Behavioral Interview profile also uses `max_tokens: 1200`; DSA Tutor uses
+`2000` to leave room for code and worked explanations. These are caps, not
+targets: the prompts still ask for concise spoken replies, so the model stops
+early when a short answer is enough. Custom profiles that omit `max_tokens`
+default to `1200`.
 
 `response_language: English` appends a rule to the effective system prompt so
 the tutor always replies in English, even when the user transcript is in
@@ -357,7 +366,7 @@ voice: longanhuan_v3.1
 capture_screen: false
 response_language: English
 reasoning_effort: low
-max_tokens: 250
+max_tokens: 1200
 temperature: 0.4
 tts_instructions: Speak warmly and clearly.
 ```
@@ -387,7 +396,7 @@ Run it with `voice-tutor --profile algorithms`, or load a file directly with
 | `capture_screen` | no | Attach a screenshot to each turn. Default `true`; set to `false` for voice-only practice. |
 | `response_language` | no | Reply language enforced in the effective system prompt, e.g. `English`. Empty or `auto` disables the rule. |
 | `reasoning_effort` | no | Empty, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. |
-| `max_tokens` | no | Reply token budget. Default `300`; must be positive. |
+| `max_tokens` | no | Reply token cap. Default `1200`; must be positive. If the model still hits the cap (`finish_reason: "length"`), the engine automatically continues the reply up to three times. |
 | `temperature` | no | Sampling temperature from 0 to 2. Default `0.4`. |
 | `tts_instructions` | no | Delivery instructions for fixed-voice TTS models, or extra style text for prompt-driven models. |
 | `tts_prompt_driven` | no | Boolean override for prompt-driven TTS detection. Auto-detected for `qwen/qwen-audio-3.1-tts-next`. |
@@ -476,7 +485,10 @@ local mock with `--base-url` or `OPENROUTER_BASE_URL`. Requests send
 - **LLM:** `POST /chat/completions` with `model`, `messages`, `max_tokens`,
   `temperature`, and optional `reasoning`. The current turn carries the base64
   PNG as an `image_url` part; prior turns are text-only history. String content
-  and array-of-text-parts responses are both accepted.
+  and array-of-text-parts responses are both accepted. The client preserves
+  `finish_reason`; when it is `"length"`, the engine sends a continuation
+  request with the partial reply plus a continue-from-cutoff instruction and
+  merges the overlap into one complete answer before displaying or speaking it.
 - **TTS:** `POST /audio/speech` with `model`, `input`, `response_format: "mp3"`,
   and either a folded style prompt (prompt-driven models) or `voice` plus
   optional `instructions` (fixed-voice models). The raw audio bytes are written
@@ -544,6 +556,14 @@ tools.
 - **No sound / `mpv` not found:** install `mpv`; the reply is still printed and
   saved if playback fails. A `speech synthesis failed` warning means the TTS
   request failed; check the model/voice pair (see the Qwen TTS bullet below).
+- **An answer is cut off mid-sentence or mid-code:** the model hit the
+  profile's `max_tokens` cap. The old profiles capped replies at 300 tokens,
+  which could cut a detailed explanation or solution; built-ins now use 1200
+  (DSA 2000) and the engine continues any reply whose `finish_reason` is
+  `"length"` up to three times, stitching the pieces together. If you copied a
+  custom profile with a low `max_tokens`, raise it (for example to `1200`). A
+  `reply may still be truncated after 3 continuation attempts` warning means
+  even those extra segments were exhausted.
 - **Speech starts very late / seems not to speak:** use the default
   `qwen/qwen-audio-3.1-tts-flash` + `longanhuan_v3.1`. TTS Next is
   prompt-driven and can take 20–35+ seconds before any audio starts; the

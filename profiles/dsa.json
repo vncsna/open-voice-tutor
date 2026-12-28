@@ -9,6 +9,6 @@
   "voice": "longanhuan_v3.1",
   "capture_screen": true,
   "reasoning_effort": "none",
-  "max_tokens": 300,
+  "max_tokens": 2000,
   "temperature": 0.4
 }

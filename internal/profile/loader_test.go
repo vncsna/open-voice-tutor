@@ -51,8 +51,8 @@ func TestResolveBuiltinSystemDesign(t *testing.T) {
 	if got := p.EffectiveTemperature(); got != 0.4 {
 		t.Errorf("EffectiveTemperature = %v, want 0.4", got)
 	}
-	if p.MaxTokens != 300 {
-		t.Errorf("MaxTokens = %d, want 300", p.MaxTokens)
+	if p.MaxTokens != 1200 {
+		t.Errorf("MaxTokens = %d, want 1200", p.MaxTokens)
 	}
 	if p.ReasoningEffort != "none" {
 		t.Errorf("ReasoningEffort = %q, want none", p.ReasoningEffort)

@@ -19,5 +19,5 @@ voice: longanhuan_v3.1
 capture_screen: true
 response_language: English
 reasoning_effort: low
-max_tokens: 300
+max_tokens: 1200
 temperature: 0.4

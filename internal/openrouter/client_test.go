@@ -241,6 +241,29 @@ func TestChatOmitsReasoningWhenUnset(t *testing.T) {
 	}
 }
 
+func TestChatCompletionReturnsFinishReason(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, `{"choices":[{"finish_reason":"length","message":{"role":"assistant","content":"Wait — let's check if"}}]}`)
+	}))
+	defer srv.Close()
+	c := NewClient(testKey, srv.URL, 5*time.Second)
+	result, err := c.ChatCompletion(context.Background(), ChatRequest{
+		Model:    "m",
+		Messages: []ChatMessage{{Role: "user", Content: "hi"}},
+	})
+	if err != nil {
+		t.Fatalf("ChatCompletion: %v", err)
+	}
+	if result.Text != "Wait — let's check if" || result.FinishReason != "length" {
+		t.Errorf("result = %+v, want partial text with finish_reason length", result)
+	}
+	// The legacy Chat wrapper still returns just the text.
+	text, err := c.Chat(context.Background(), ChatRequest{Model: "m", Messages: []ChatMessage{{Role: "user", Content: "hi"}}})
+	if err != nil || text != "Wait — let's check if" {
+		t.Errorf("Chat wrapper = %q, %v", text, err)
+	}
+}
+
 func TestChatRetriesWithoutReasoningOn400(t *testing.T) {
 	var attempts int32
 	var secondBody map[string]any

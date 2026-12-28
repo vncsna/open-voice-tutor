@@ -27,12 +27,17 @@ const (
 	maxImageBytes = 20 << 20
 	// turnRuleWidth is the width of the separator framing each conversation turn.
 	turnRuleWidth = 64
+	// maxChatContinuations bounds automatic continuation calls when a model
+	// reply is cut off by the output token limit (finish_reason == "length").
+	maxChatContinuations = 3
 )
+
+const continuationPrompt = "Your previous reply was cut off by the output limit. Continue it from exactly where it stopped. Start by repeating the last few words of the previous reply, then continue seamlessly without repeating anything else. Do not add an introduction or mention the cutoff."
 
 // AI is the subset of the OpenRouter client used by the engine.
 type AI interface {
 	Transcribe(ctx context.Context, in openrouter.TranscriptionRequest) (string, error)
-	Chat(ctx context.Context, in openrouter.ChatRequest) (string, error)
+	ChatCompletion(ctx context.Context, in openrouter.ChatRequest) (openrouter.ChatResult, error)
 	Speak(ctx context.Context, in openrouter.SpeechRequest) ([]byte, error)
 }
 
@@ -339,13 +344,14 @@ func (e *Engine) handleTurn(ctx context.Context) {
 	} else {
 		e.printf("Asking %s…\n", e.opts.Profile.Model)
 	}
-	reply, err := e.opts.Client.Chat(ctx, openrouter.ChatRequest{
+	chatIn := openrouter.ChatRequest{
 		Model:           e.opts.Profile.Model,
 		Messages:        messages,
 		ReasoningEffort: e.opts.Profile.ReasoningEffort,
 		MaxTokens:       e.opts.Profile.MaxTokens,
 		Temperature:     e.opts.Profile.Temperature,
-	})
+	}
+	result, err := e.opts.Client.ChatCompletion(ctx, chatIn)
 	if err != nil {
 		if ctx.Err() != nil {
 			// The user message is already in e.turns and will be saved without
@@ -356,14 +362,51 @@ func (e *Engine) handleTurn(ctx context.Context) {
 		e.errorf("tutor request failed: %v", err)
 		return
 	}
-	reply = strings.TrimSpace(reply)
+	reply := strings.TrimSpace(result.Text)
 	if reply == "" {
 		e.turns[turnIndex].Err = "tutor returned an empty reply"
 		e.errorf("tutor request failed: model returned an empty reply")
 		return
 	}
-
 	e.turns[turnIndex].Assistant = reply
+
+	// A reply that ends with finish_reason "length" was cut off at max_tokens.
+	// Ask the model to continue from the cutoff and stitch the pieces together
+	// so the user never receives a half-finished answer.
+	truncated := strings.EqualFold(strings.TrimSpace(result.FinishReason), "length")
+	continuations := 0
+	for truncated && continuations < maxChatContinuations {
+		continuations++
+		e.emit("status", "continuing")
+		e.printf("Reply hit the output limit; continuing…\n")
+		continuationMessages := make([]openrouter.ChatMessage, 0, len(messages)+2)
+		continuationMessages = append(continuationMessages, messages...)
+		continuationMessages = append(continuationMessages,
+			openrouter.ChatMessage{Role: "assistant", Content: reply},
+			openrouter.ChatMessage{Role: "user", Content: continuationPrompt},
+		)
+		chatIn.Messages = continuationMessages
+		next, contErr := e.opts.Client.ChatCompletion(ctx, chatIn)
+		if contErr != nil {
+			if ctx.Err() != nil {
+				// Keep the partial reply already stored on the turn.
+				return
+			}
+			e.warnf("could not continue truncated reply: %v", contErr)
+			break
+		}
+		piece := strings.TrimSpace(next.Text)
+		if piece == "" {
+			e.warnf("model returned an empty continuation; reply may be truncated")
+			break
+		}
+		reply = appendContinuation(reply, piece)
+		e.turns[turnIndex].Assistant = reply
+		truncated = strings.EqualFold(strings.TrimSpace(next.FinishReason), "length")
+	}
+	if truncated && continuations >= maxChatContinuations {
+		e.warnf("reply may still be truncated after %d continuation attempts", continuations)
+	}
 	e.emit("assistant", reply)
 	e.history = append(e.history,
 		openrouter.ChatMessage{Role: "user", Content: text},
@@ -402,6 +445,38 @@ func (e *Engine) handleTurn(ctx context.Context) {
 		}
 		e.warnf("audio playback failed: %v", playErr)
 	}
+}
+
+// appendContinuation joins a continued reply to the text already shown. The
+// continuation prompt asks the model to repeat the last few words to establish
+// an overlap; if it does, that overlap is removed. Otherwise a space is added
+// unless punctuation makes direct concatenation correct.
+func appendContinuation(existing, next string) string {
+	existing = strings.TrimRight(existing, " \t\r\n")
+	next = strings.TrimSpace(next)
+	if existing == "" {
+		return next
+	}
+	if next == "" {
+		return existing
+	}
+	maxOverlap := len(existing)
+	if len(next) < maxOverlap {
+		maxOverlap = len(next)
+	}
+	if maxOverlap > 160 {
+		maxOverlap = 160
+	}
+	for n := maxOverlap; n >= 4; n-- {
+		if existing[len(existing)-n:] == next[:n] {
+			return existing + next[n:]
+		}
+	}
+	last, first := existing[len(existing)-1], next[0]
+	if strings.ContainsRune(".,;:!?)]}", rune(first)) || strings.ContainsRune("([{`", rune(last)) {
+		return existing + next
+	}
+	return existing + " " + next
 }
 
 func usableRecording(path string) error {

@@ -269,7 +269,7 @@ func TestRunEndToEndWithFakeToolsAndMockServer(t *testing.T) {
 	if !ok || reasoning["enabled"] != false {
 		t.Errorf("chat reasoning = %#v, want enabled false", mock.chatBody["reasoning"])
 	}
-	if mock.chatBody["max_tokens"].(float64) != 300 || mock.chatBody["temperature"].(float64) != 0.4 {
+	if mock.chatBody["max_tokens"].(float64) != 1200 || mock.chatBody["temperature"].(float64) != 0.4 {
 		t.Errorf("chat generation settings: max_tokens=%v temperature=%v", mock.chatBody["max_tokens"], mock.chatBody["temperature"])
 	}
 	messages := mock.chatBody["messages"].([]any)
