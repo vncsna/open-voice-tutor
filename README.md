@@ -28,8 +28,10 @@ for reviewing an Excalidraw diagram in Chrome while you explain it.
 ## Requirements
 
 - Linux with Go 1.23+ (only to build).
-- `parecord` from PulseAudio utils (also works with PipeWire's PulseAudio
-  compatibility) and `mpv` at runtime.
+- `parecord` and `mpv` at runtime. `parecord` ships in `libpulse` on Arch
+  (`sudo pacman -S libpulse mpv`) and in `pulseaudio-utils` on Debian/Ubuntu
+  (`sudo apt install pulseaudio-utils mpv`). It also works with PipeWire's
+  PulseAudio compatibility (`pipewire-pulse`).
 - At least one screenshot tool for vision profiles:
   - X11: `scrot` (preferred) or `maim` (uses `xdotool` for active-window
     capture).
@@ -49,7 +51,8 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o voice-tutor .
 install -Dm755 voice-tutor ~/.local/bin/voice-tutor
 ```
 
-Or use the Makefile: `make build`, `make install`, `make test`.
+Or use the Makefile: `make run` (build and start), `make build`, `make install`,
+`make test`. Extra arguments can be passed with `make run ARGS="--show-profile"`.
 
 ## Quick start
 
@@ -458,8 +461,8 @@ behavior, and full CLI runs against a local mock OpenRouter server with fake
   Also confirm the file location: default is `./.env`, or pass `--env-file`.
 - **`.env` parse error:** each error includes the file name and line number
   (for example `line 2: expected KEY=VALUE`); errors do not echo secret values.
-- **`start parecord: executable file not found`:** install PulseAudio utils or
-  make sure `parecord` is on `PATH`.
+- **`start parecord: executable file not found`:** install `libpulse` on Arch
+  or `pulseaudio-utils` on Debian/Ubuntu, or make sure `parecord` is on `PATH`.
 - **No sound / `mpv` not found:** install `mpv`; the reply is still printed and
   saved if playback fails.
 - **Screenshot warning, voice-only turn:** install `scrot` (X11), `maim` +
