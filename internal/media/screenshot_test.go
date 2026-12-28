@@ -15,6 +15,7 @@ func TestScreenshotToolNormalization(t *testing.T) {
 		" ScRot ": "scrot",
 		"maim":    "maim",
 		"GRIM":    "grim",
+		" Portal": "portal",
 	}
 	for in, want := range toolCases {
 		got, err := NormalizeScreenshotTool(in)
@@ -99,6 +100,10 @@ func TestAutoSelectsGrimOnWayland(t *testing.T) {
 	t.Setenv("FAKE_LOG", logPath)
 	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
 	t.Setenv("XDG_SESSION_TYPE", "wayland")
+	// A wlroots-style session: grim is preferred over the portal.
+	t.Setenv("XDG_CURRENT_DESKTOP", "Hyprland")
+	t.Setenv("DESKTOP_SESSION", "")
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "")
 	t.Setenv("PATH", prependPath(bin))
 	writeExecutable(t, bin, "scrot", lastArgScript(t, "scrot"))
 	writeExecutable(t, bin, "grim", lastArgScript(t, "grim"))
@@ -275,6 +280,131 @@ func TestSwayFocusedGeometry(t *testing.T) {
 	}
 	if _, ok := swayFocusedGeometry([]byte("not json")); ok {
 		t.Error("invalid JSON should not produce geometry")
+	}
+}
+
+func useFakePortal(t *testing.T, logPath string) *[]string {
+	t.Helper()
+	original := portalCapture
+	var calls []string
+	portalCapture = func(ctx context.Context, outputPath string) error {
+		calls = append(calls, outputPath)
+		if logPath != "" {
+			f, err := os.OpenFile(logPath, os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o600)
+			if err != nil {
+				return err
+			}
+			_, _ = f.WriteString("portal " + outputPath + "\n")
+			_ = f.Close()
+		}
+		return os.WriteFile(outputPath, append([]byte("\x89PNG\r\n\x1a\n"), []byte("PORTAL-IMAGE")...), 0o600)
+	}
+	t.Cleanup(func() { portalCapture = original })
+	return &calls
+}
+
+func TestAutoSelectsPortalOnGNOMEWayland(t *testing.T) {
+	bin := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "tools.log")
+	calls := useFakePortal(t, logPath)
+	t.Setenv("FAKE_LOG", logPath)
+	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
+	t.Setenv("XDG_SESSION_TYPE", "wayland")
+	t.Setenv("XDG_CURRENT_DESKTOP", "GNOME")
+	t.Setenv("DESKTOP_SESSION", "gnome")
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus")
+	t.Setenv("PATH", prependPath(bin))
+	writeExecutable(t, bin, "grim", lastArgScript(t, "grim"))
+	writeExecutable(t, bin, "scrot", lastArgScript(t, "scrot"))
+
+	out := filepath.Join(t.TempDir(), "screen.png")
+	res, err := NewScreenshotCapturer("auto", "screen").Capture(context.Background(), out)
+	if err != nil {
+		t.Fatalf("Capture: %v", err)
+	}
+	if res.Warning != "" {
+		t.Errorf("unexpected warning: %q", res.Warning)
+	}
+	if len(*calls) != 1 || (*calls)[0] != out {
+		t.Errorf("portal calls = %v, want [%s]", *calls, out)
+	}
+	log := readLog(t, logPath)
+	requireContains(t, log, "portal "+out)
+	if strings.Contains(log, "grim") || strings.Contains(log, "scrot") {
+		t.Errorf("portal should be tried first on GNOME Wayland:\n%s", log)
+	}
+}
+
+func TestAutoSelectsPortalOnKDEWayland(t *testing.T) {
+	calls := useFakePortal(t, "")
+	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
+	t.Setenv("XDG_SESSION_TYPE", "wayland")
+	t.Setenv("XDG_CURRENT_DESKTOP", "KDE")
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus")
+	t.Setenv("PATH", t.TempDir())
+	out := filepath.Join(t.TempDir(), "screen.png")
+	if _, err := NewScreenshotCapturer("auto", "screen").Capture(context.Background(), out); err != nil {
+		t.Fatalf("Capture: %v", err)
+	}
+	if len(*calls) != 1 {
+		t.Errorf("portal calls = %d, want 1", len(*calls))
+	}
+}
+
+func TestAutoFallsBackFromGrimToPortal(t *testing.T) {
+	bin := t.TempDir()
+	logPath := filepath.Join(t.TempDir(), "tools.log")
+	calls := useFakePortal(t, logPath)
+	t.Setenv("FAKE_LOG", logPath)
+	t.Setenv("WAYLAND_DISPLAY", "wayland-0")
+	t.Setenv("XDG_SESSION_TYPE", "wayland")
+	t.Setenv("XDG_CURRENT_DESKTOP", "unknown-compositor")
+	t.Setenv("DESKTOP_SESSION", "")
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus")
+	t.Setenv("PATH", bin)
+	writeExecutable(t, bin, "grim", `#!/bin/sh
+echo "grim $*" >> "$FAKE_LOG"
+echo "compositor doesn't support the screen capture protocol" >&2
+exit 1
+`)
+
+	out := filepath.Join(t.TempDir(), "screen.png")
+	if _, err := NewScreenshotCapturer("auto", "screen").Capture(context.Background(), out); err != nil {
+		t.Fatalf("Capture: %v", err)
+	}
+	if len(*calls) != 1 {
+		t.Errorf("portal calls = %d, want 1 after grim failed", len(*calls))
+	}
+	log := readLog(t, logPath)
+	requireContains(t, log, "grim ")
+	requireContains(t, log, "portal "+out)
+	if data, err := os.ReadFile(out); err != nil || !strings.Contains(string(data), "PORTAL-IMAGE") {
+		t.Errorf("fallback output = %q, %v", data, err)
+	}
+}
+
+func TestCapturePortalActiveWarnsAboutFullScreen(t *testing.T) {
+	calls := useFakePortal(t, "")
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "unix:path=/run/user/1000/bus")
+	out := filepath.Join(t.TempDir(), "screen.png")
+	res, err := NewScreenshotCapturer("portal", "active").Capture(context.Background(), out)
+	if err != nil {
+		t.Fatalf("Capture: %v", err)
+	}
+	if !strings.Contains(res.Warning, "full screen") {
+		t.Errorf("Warning = %q, want full-screen notice", res.Warning)
+	}
+	if len(*calls) != 1 {
+		t.Errorf("portal calls = %d, want 1", len(*calls))
+	}
+}
+
+func TestExplicitPortalRequiresSessionBus(t *testing.T) {
+	t.Setenv("DBUS_SESSION_BUS_ADDRESS", "")
+	out := filepath.Join(t.TempDir(), "screen.png")
+	_, err := NewScreenshotCapturer("portal", "screen").Capture(context.Background(), out)
+	if err == nil || !strings.Contains(err.Error(), "requires a D-Bus session") {
+		t.Fatalf("error = %v, want D-Bus session error", err)
 	}
 }
 

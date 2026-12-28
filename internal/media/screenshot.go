@@ -12,19 +12,21 @@ import (
 
 // Screenshot tools and targets accepted by the CLI.
 const (
-	ToolAuto  = "auto"
-	ToolScrot = "scrot"
-	ToolMaim  = "maim"
-	ToolGrim  = "grim"
+	ToolAuto   = "auto"
+	ToolScrot  = "scrot"
+	ToolMaim   = "maim"
+	ToolGrim   = "grim"
+	ToolPortal = "portal"
 
 	TargetActive = "active"
 	TargetScreen = "screen"
 )
 
 // ScreenshotCapturer captures the active window or full screen using
-// scrot/maim on X11 or grim on Wayland.
+// scrot/maim on X11, grim on wlroots Wayland, or the XDG desktop portal on
+// GNOME/KDE Wayland (where grim is rejected).
 type ScreenshotCapturer struct {
-	// Tool is auto, scrot, maim, or grim.
+	// Tool is auto, scrot, maim, grim, or portal.
 	Tool string
 	// Target is screen (default) or active.
 	Target string
@@ -42,10 +44,10 @@ func NormalizeScreenshotTool(v string) (string, error) {
 		return ToolAuto, nil
 	}
 	switch v {
-	case ToolAuto, ToolScrot, ToolMaim, ToolGrim:
+	case ToolAuto, ToolScrot, ToolMaim, ToolGrim, ToolPortal:
 		return v, nil
 	default:
-		return "", fmt.Errorf("invalid screenshot tool %q (use auto, scrot, maim, or grim)", v)
+		return "", fmt.Errorf("invalid screenshot tool %q (use auto, scrot, maim, grim, or portal)", v)
 	}
 }
 
@@ -62,7 +64,10 @@ func NormalizeScreenshotTarget(v string) (string, error) {
 	}
 }
 
-// Capture grabs a screenshot into outputPath (normally ending in .png).
+// Capture grabs a screenshot into outputPath (normally ending in .png). In
+// auto mode it tries the best available tools for the session in order, so a
+// Wayland compositor that rejects grim can still fall back to the desktop
+// portal (or vice versa).
 func (c *ScreenshotCapturer) Capture(ctx context.Context, outputPath string) (CaptureResult, error) {
 	tool, err := NormalizeScreenshotTool(c.Tool)
 	if err != nil {
@@ -72,54 +77,102 @@ func (c *ScreenshotCapturer) Capture(ctx context.Context, outputPath string) (Ca
 	if err != nil {
 		return CaptureResult{}, err
 	}
+
+	var candidates []string
 	if tool == ToolAuto {
-		tool, err = detectScreenshotTool()
-		if err != nil {
-			return CaptureResult{}, err
+		candidates = autoScreenshotTools()
+		if len(candidates) == 0 {
+			return CaptureResult{}, fmt.Errorf("no screenshot tool available (install scrot, maim, or grim for X11/wlroots, or enable xdg-desktop-portal for GNOME/KDE Wayland)")
 		}
-	} else if _, err := exec.LookPath(tool); err != nil {
-		return CaptureResult{}, fmt.Errorf("screenshot tool %q not found in PATH", tool)
+	} else {
+		if !screenshotToolAvailable(tool) {
+			if tool == ToolPortal {
+				return CaptureResult{}, fmt.Errorf("screenshot tool %q requires a D-Bus session (DBUS_SESSION_BUS_ADDRESS is not set)", tool)
+			}
+			return CaptureResult{}, fmt.Errorf("screenshot tool %q not found in PATH", tool)
+		}
+		candidates = []string{tool}
 	}
 
-	runCtx, cancel := context.WithTimeout(ctx, 15*time.Second)
+	runCtx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 
-	var result CaptureResult
-	switch tool {
-	case ToolScrot:
-		err = captureScrot(runCtx, target, outputPath)
-	case ToolMaim:
-		result, err = captureMaim(runCtx, target, outputPath)
-	case ToolGrim:
-		result, err = captureGrim(runCtx, target, outputPath)
-	default:
-		err = fmt.Errorf("unsupported screenshot tool %q", tool)
+	var failures []string
+	for _, candidate := range candidates {
+		result, err := captureWithTool(runCtx, candidate, target, outputPath)
+		if err == nil {
+			info, statErr := os.Stat(outputPath)
+			switch {
+			case statErr != nil:
+				err = fmt.Errorf("%s did not produce a screenshot: %w", candidate, statErr)
+			case info.Size() == 0:
+				err = fmt.Errorf("%s produced an empty screenshot", candidate)
+			default:
+				return result, nil
+			}
+		}
+		_ = os.Remove(outputPath)
+		failures = append(failures, fmt.Sprintf("%s: %v", candidate, err))
 	}
-	if err != nil {
-		return result, err
-	}
-	info, statErr := os.Stat(outputPath)
-	if statErr != nil {
-		return result, fmt.Errorf("%s did not produce a screenshot: %w", tool, statErr)
-	}
-	if info.Size() == 0 {
-		return result, fmt.Errorf("%s produced an empty screenshot", tool)
-	}
-	return result, nil
+	return CaptureResult{}, fmt.Errorf("screenshot failed (%s)", strings.Join(failures, "; "))
 }
 
-func detectScreenshotTool() (string, error) {
-	wayland := os.Getenv("WAYLAND_DISPLAY") != "" || strings.EqualFold(os.Getenv("XDG_SESSION_TYPE"), "wayland")
-	order := []string{ToolScrot, ToolMaim, ToolGrim}
-	if wayland {
-		order = []string{ToolGrim, ToolScrot, ToolMaim}
+func captureWithTool(ctx context.Context, tool, target, outputPath string) (CaptureResult, error) {
+	switch tool {
+	case ToolScrot:
+		return CaptureResult{}, captureScrot(ctx, target, outputPath)
+	case ToolMaim:
+		return captureMaim(ctx, target, outputPath)
+	case ToolGrim:
+		return captureGrim(ctx, target, outputPath)
+	case ToolPortal:
+		return capturePortalWithTarget(ctx, target, outputPath)
+	default:
+		return CaptureResult{}, fmt.Errorf("unsupported screenshot tool %q", tool)
 	}
-	for _, candidate := range order {
-		if _, err := exec.LookPath(candidate); err == nil {
-			return candidate, nil
+}
+
+func isWayland() bool {
+	return os.Getenv("WAYLAND_DISPLAY") != "" || strings.EqualFold(os.Getenv("XDG_SESSION_TYPE"), "wayland")
+}
+
+// autoScreenshotTools returns available tools in preference order. GNOME and
+// KDE reject grim's wlroots protocol, so their Wayland sessions use the XDG
+// desktop portal first. wlroots compositors (Hyprland, Sway) keep grim first.
+func autoScreenshotTools() []string {
+	if isWayland() {
+		desktop := strings.ToLower(os.Getenv("XDG_CURRENT_DESKTOP") + " " + os.Getenv("DESKTOP_SESSION"))
+		portalDesktop := strings.Contains(desktop, "gnome") ||
+			strings.Contains(desktop, "kde") ||
+			strings.Contains(desktop, "plasma") ||
+			strings.Contains(desktop, "unity")
+		if portalDesktop {
+			// grim and scrot cannot capture native Wayland windows on
+			// GNOME/KDE; falling back to them would either fail or return a
+			// blank XWayland root image. The portal is the only valid path.
+			return availableScreenshotTools([]string{ToolPortal})
+		}
+		return availableScreenshotTools([]string{ToolGrim, ToolPortal, ToolScrot, ToolMaim})
+	}
+	return availableScreenshotTools([]string{ToolScrot, ToolMaim, ToolGrim})
+}
+
+func availableScreenshotTools(order []string) []string {
+	out := make([]string, 0, len(order))
+	for _, tool := range order {
+		if screenshotToolAvailable(tool) {
+			out = append(out, tool)
 		}
 	}
-	return "", fmt.Errorf("no screenshot tool found in PATH (install scrot, maim, or grim)")
+	return out
+}
+
+func screenshotToolAvailable(tool string) bool {
+	if tool == ToolPortal {
+		return os.Getenv("DBUS_SESSION_BUS_ADDRESS") != ""
+	}
+	_, err := exec.LookPath(tool)
+	return err == nil
 }
 
 func captureScrot(ctx context.Context, target, outputPath string) error {
