@@ -7,6 +7,8 @@ require (
 	github.com/charmbracelet/lipgloss v1.0.0
 	github.com/charmbracelet/x/ansi v0.8.0
 	github.com/godbus/dbus/v5 v5.1.0
+	github.com/gordonklaus/portaudio v0.0.0-20261121085658-afc58c9e4446
+	github.com/hajimehoshi/go-mp3 v0.3.4
 	gopkg.in/yaml.v3 v3.0.1
 )
 

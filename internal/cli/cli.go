@@ -24,7 +24,7 @@ import (
 )
 
 // Version is the CLI version.
-const Version = version.Version
+var Version = version.Version
 
 const (
 	defaultTimeout        = 120 * time.Second
@@ -273,16 +273,22 @@ func Run(ctx context.Context, args []string, deps Deps) int {
 		}
 	}
 
+	recorder, player, audioBackend, err := media.NewAudioBackend()
+	if err != nil {
+		fmt.Fprintf(deps.Stderr, "error: %v\n", err)
+		return 1
+	}
 	client := openrouter.NewClient(apiKey, baseURL, timeout)
 	opts := tutor.Options{
 		Profile:          p,
 		Client:           client,
-		Recorder:         media.NewParecordRecorder(),
-		Player:           media.MpvPlayer{},
+		Recorder:         recorder,
+		Player:           player,
 		Capturer:         media.NewScreenshotCapturer(tool, target),
 		Stdin:            deps.Stdin,
 		Stdout:           deps.Stdout,
 		Stderr:           deps.Stderr,
+		AudioBackend:     audioBackend,
 		ScreenshotTool:   tool,
 		ScreenshotTarget: target,
 		TranscriptDir:    transcriptDir,
@@ -406,6 +412,8 @@ func printEffectiveProfile(w io.Writer, p profile.Profile, tool, target, transcr
 		Source string `json:"source"`
 		profile.Profile
 		Runtime struct {
+			AudioBackend     string `json:"audio_backend"`
+			CaptureBackend   string `json:"capture_backend"`
 			ScreenshotTool   string `json:"screenshot_tool"`
 			ScreenshotTarget string `json:"screenshot_target"`
 			TranscriptDir    string `json:"transcript_dir"`
@@ -417,6 +425,8 @@ func printEffectiveProfile(w io.Writer, p profile.Profile, tool, target, transcr
 		Source:  p.Source,
 		Profile: p,
 	}
+	out.Runtime.AudioBackend = media.AudioBackendName()
+	out.Runtime.CaptureBackend = media.CaptureBackend()
 	out.Runtime.ScreenshotTool = tool
 	out.Runtime.ScreenshotTarget = target
 	out.Runtime.TranscriptDir = transcriptDir

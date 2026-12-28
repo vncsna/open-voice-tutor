@@ -74,6 +74,7 @@ type Options struct {
 
 	// ScreenshotTool and ScreenshotTarget are only used for display; the
 	// Capturer already carries the effective values.
+	AudioBackend     string
 	ScreenshotTool   string
 	ScreenshotTarget string
 
@@ -197,9 +198,15 @@ func (e *Engine) Run(ctx context.Context) error {
 
 func (e *Engine) printBanner() {
 	p := e.opts.Profile
+	if e.opts.AudioBackend != "" {
+		e.printf("Audio backend: %s\n", e.opts.AudioBackend)
+	}
 	e.printf("Voice Tutor — %s\n", p.DisplayName())
 	e.printf("Profile: %s | LLM: %s | STT: %s | TTS: %s\n", p.ID, p.Model, p.STTModel, p.TTSModel)
 	if p.CaptureScreen {
+		if notice := media.CapturePermissionNotice(); notice != "" {
+			e.printf("%s\n", notice)
+		}
 		e.printf("Screen context: on (%s, target: %s)\n", e.opts.ScreenshotTool, e.opts.ScreenshotTarget)
 	} else {
 		e.printf("Screen context: off\n")

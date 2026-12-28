@@ -1,6 +1,6 @@
 # Voice Tutor Reference
 
-Detailed configuration, internals and troubleshooting. For setup and first use, see the [README](../README.md). Run the commands below from the repository root.
+Detailed configuration, internals and troubleshooting. For native builds and packaging, see [Cross-platform builds](cross-platform.md). For setup and first use, see the [README](../README.md). Run the commands below from the repository root.
 
 A modular, single-binary Go terminal app for voice + vision tutoring on Linux. You talk
 through a problem, the tutor optionally looks at your screen, and it answers
@@ -98,7 +98,7 @@ Help, version and profile inspection commands print directly to the terminal.
 ### Behavioral interview practice
 
 Run `make run ARGS="--profile behavioral-interview"` or
-`./voice-tutor --profile behavioral-interview`. Screen capture is off by default.
+`./voice-tutor --profile behavioral-interview`. Screen capture is on by default.
 Select Behavioral Interview Tutor, then press Space and say “Start a behavioral interview.” Answer each question aloud.
 For an interview without immediate feedback, say “Run a mock interview and
 give me feedback at the end.” You can also ask for coaching on a specific story.
@@ -384,7 +384,7 @@ Run it with `voice-tutor --profile algorithms`, or load a file directly with
 | `stt_model` | no | STT model. Defaults to `openai/whisper-large-v3`. |
 | `tts_model` | no | TTS model. Defaults to the fast `qwen/qwen-audio-3.1-tts-flash`. |
 | `voice` | no | Provider voice ID (default `longanhuan_v3.1`) or a speaker/tone prompt for prompt-driven models like TTS Next. |
-| `capture_screen` | no | Attach a screenshot to each turn. Default `false` (System Design uses `true`). |
+| `capture_screen` | no | Attach a screenshot to each turn. Default `true`; set to `false` for voice-only practice. |
 | `response_language` | no | Reply language enforced in the effective system prompt, e.g. `English`. Empty or `auto` disables the rule. |
 | `reasoning_effort` | no | Empty, `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, `max`. |
 | `max_tokens` | no | Reply token budget. Default `300`; must be positive. |

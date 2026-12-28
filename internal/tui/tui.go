@@ -12,6 +12,7 @@ import (
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
+	"github.com/vncsna/open-voice-tutor/internal/media"
 	"github.com/vncsna/open-voice-tutor/internal/tutor"
 )
 
@@ -22,6 +23,8 @@ type result struct {
 type model struct {
 	name, profile         string
 	screen                bool
+	audio                 string
+	captureBackend        string
 	status                string
 	entries               []string
 	width, height, offset int
@@ -63,10 +66,15 @@ func Run(ctx context.Context, opts tutor.Options) error {
 		results <- result{err: err}
 	}()
 	m := model{name: opts.Profile.DisplayName(), profile: opts.Profile.ID,
-		screen: opts.Profile.CaptureScreen, status: "starting", width: 80, height: 24,
+		screen: opts.Profile.CaptureScreen, audio: opts.AudioBackend, captureBackend: media.CaptureBackend(), status: "starting", width: 80, height: 24,
 		commands: commands, events: events, results: results, cancel: cancel}
 	// The application context handles OS signals so the engine can save
 	// before the terminal exits.
+	if m.screen {
+		if notice := media.CapturePermissionNotice(); notice != "" {
+			m.entries = append(m.entries, "Info: "+notice)
+		}
+	}
 	p := tea.NewProgram(m, tea.WithoutSignalHandler(), tea.WithAltScreen(), tea.WithInput(opts.Stdin), tea.WithOutput(output))
 	final, uiErr := p.Run()
 	cancel()
@@ -224,7 +232,7 @@ func (m model) View() string {
 		body = append(body, "")
 	}
 	return style.Render(header) + "\n" +
-		ansi.Truncate("Screen capture: "+screen, width, "") + "\n" +
+		ansi.Truncate("Screen capture: "+screen+" ("+m.captureBackend+")  |  Audio: "+m.audio, width, "") + "\n" +
 		strings.Join(body, "\n") + "\n" +
 		ansi.Truncate("Status: "+m.status, width, "") + "\n" +
 		ansi.Truncate("Space record/stop  ↑↓ scroll  Q quit", width, "")

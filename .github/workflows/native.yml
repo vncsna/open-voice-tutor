@@ -1,0 +1,145 @@
+name: Native builds
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: ubuntu-22.04
+            target: linux-amd64
+          - runner: windows-2022
+            target: windows-amd64
+          - runner: macos-15
+            target: macos-arm64
+          - runner: macos-15-intel
+            target: macos-amd64
+    runs-on: ${{ matrix.runner }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y cmake pkg-config libasound2-dev
+      - name: Configure Windows compiler
+        if: runner.os == 'Windows'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+      - name: Install Windows build dependencies
+        if: runner.os == 'Windows'
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: MINGW64
+          path-type: inherit
+          update: true
+          install: >-
+            git
+            mingw-w64-x86_64-toolchain
+            mingw-w64-x86_64-cmake
+            mingw-w64-x86_64-ninja
+            mingw-w64-x86_64-pkgconf
+      - name: Compile Windows capture bridge
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: ./scripts/build-windows-bridge.ps1
+      - name: Build and test Windows
+        if: runner.os == 'Windows'
+        shell: msys2 {0}
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then export VERSION="${GITHUB_REF_NAME#v}"; fi
+          ./scripts/build-release.sh
+          ./scripts/test-native.sh
+          ./scripts/check-release.sh
+      - name: Build and test Unix
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then export VERSION="${GITHUB_REF_NAME#v}"; fi
+          ./scripts/build-release.sh
+          ./scripts/test-native.sh
+          ./scripts/check-release.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: native-${{ matrix.target }}
+          path: dist/voice-tutor-*
+          if-no-files-found: error
+
+  sign-macos:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    # This runner has the Developer ID identity and notarytool profile.
+    runs-on: [self-hosted, macOS, voice-tutor-signing]
+    environment: release-signing
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-macos-*
+          path: dist
+          merge-multiple: true
+      - name: Sign and notarize
+        env:
+          MAC_SIGN_IDENTITY: ${{ vars.MAC_SIGN_IDENTITY }}
+          NOTARY_PROFILE: ${{ vars.NOTARY_PROFILE }}
+        run: |
+          ./scripts/sign-macos.sh arm64
+          ./scripts/sign-macos.sh amd64
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-macos
+          path: |
+            dist/voice-tutor-macos-arm64.zip
+            dist/voice-tutor-macos-amd64.zip
+          if-no-files-found: error
+
+  publish:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build, sign-macos]
+    runs-on: ubuntu-22.04
+    environment: release-hardware-validation
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-linux-amd64
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: native-windows-amd64
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          name: signed-macos
+          path: release
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: native-macos-*
+          path: mac-notices
+          merge-multiple: true
+      - name: Publish checksummed release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          cp mac-notices/*-NOTICES.txt release/
+          cd release
+          sha256sum * > SHA256SUMS
+          if gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" * --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" * --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
+          fi

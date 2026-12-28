@@ -28,12 +28,13 @@ const (
 	DefaultBaseURL = "https://openrouter.ai/api/v1"
 	// AppTitle is sent as X-Title so OpenRouter can attribute usage.
 	AppTitle = "Voice Tutor"
-	// UserAgent identifies the CLI.
-	UserAgent = "voice-tutor/" + version.Version
 
 	maxErrorBodyBytes = 64 << 10
 	maxSuccessBytes   = 128 << 20
 )
+
+// UserAgent identifies the CLI.
+var UserAgent = "voice-tutor/" + version.Version
 
 // Error is a structured OpenRouter failure. It never includes the API key.
 type Error struct {

@@ -241,14 +241,17 @@ func TestListIncludesBuiltinAndUser(t *testing.T) {
 	writeFile(t, filepath.Join(dir, "broken.json"), `{not json`)
 	loader := NewLoader(dir)
 	list := loader.List()
-	if len(list) != 3 {
-		t.Fatalf("List len = %d, want 3: %+v", len(list), list)
+	if len(list) != 4 {
+		t.Fatalf("List len = %d, want 4: %+v", len(list), list)
 	}
 	if list[0].ID != DefaultID || list[0].Source != "built-in" {
 		t.Errorf("first entry = %+v, want default builtin first", list[0])
 	}
 	if list[1].ID != "behavioral-interview" || list[1].Source != "built-in" {
 		t.Errorf("second entry = %+v, want behavioral interview builtin", list[1])
+	}
+	if list[3].ID != "dsa" || list[3].Source != "built-in" {
+		t.Errorf("fourth entry = %+v, want DSA builtin", list[3])
 	}
 	if list[2].ID != "custom" || list[2].Name != "Custom Coach" || list[2].Description != "custom desc" {
 		t.Errorf("third entry = %+v", list[2])
@@ -260,8 +263,38 @@ func TestBehavioralInterviewBuiltin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.Source != "built-in" || p.CaptureScreen || p.Name != "Behavioral Interview Tutor" {
+	if p.Source != "built-in" || !p.CaptureScreen || p.Name != "Behavioral Interview Tutor" {
 		t.Fatalf("unexpected behavioral interview profile: %+v", p)
+	}
+}
+
+func TestDSABuiltinCapturesScreen(t *testing.T) {
+	p, err := NewLoader(t.TempDir()).Resolve("dsa")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p.Source != "built-in" || !p.CaptureScreen {
+		t.Fatalf("unexpected DSA profile: %+v", p)
+	}
+}
+
+func TestCustomProfileDefaultsToScreenCapture(t *testing.T) {
+	for _, ext := range []string{"json", "yaml"} {
+		t.Run(ext, func(t *testing.T) {
+			dir := t.TempDir()
+			content := `{"name":"Custom","system_prompt":"Tutor"}`
+			if ext == "yaml" {
+				content = "name: Custom\nsystem_prompt: Tutor\n"
+			}
+			writeFile(t, filepath.Join(dir, "custom."+ext), content)
+			p, err := NewLoader(dir).Resolve("custom")
+			if err != nil {
+				t.Fatal(err)
+			}
+			if !p.CaptureScreen {
+				t.Fatal("screen capture should default to on")
+			}
+		})
 	}
 }
 

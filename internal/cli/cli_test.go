@@ -1,3 +1,5 @@
+//go:build linux
+
 package cli
 
 import (
@@ -23,6 +25,7 @@ import (
 // clearTutorEnv isolates a CLI test from ambient voice-tutor/OpenRouter
 // variables, then sets PATH, profile dir, and fake-tool logging.
 func isolateEnv(t *testing.T) (binDir, logPath, profileDir string) {
+	t.Setenv("VOICE_TUTOR_AUDIO_BACKEND", "legacy")
 	t.Helper()
 	for _, key := range []string{
 		"OPENROUTER_API_KEY", "OPENROUTER_BASE_URL", "OPENROUTER_MODEL",

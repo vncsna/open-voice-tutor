@@ -245,7 +245,8 @@ func finish(p Profile) (Profile, error) {
 }
 
 func decodeProfile(data []byte, ext, id string) (Profile, error) {
-	var p Profile
+	// Capture is enabled unless the profile explicitly opts out.
+	p := Profile{CaptureScreen: true}
 	switch strings.ToLower(ext) {
 	case ".json":
 		if err := json.Unmarshal(data, &p); err != nil {

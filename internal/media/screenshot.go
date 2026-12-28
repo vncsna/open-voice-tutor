@@ -68,7 +68,7 @@ func NormalizeScreenshotTarget(v string) (string, error) {
 // auto mode it tries the best available tools for the session in order, so a
 // Wayland compositor that rejects grim can still fall back to the desktop
 // portal (or vice versa).
-func (c *ScreenshotCapturer) Capture(ctx context.Context, outputPath string) (CaptureResult, error) {
+func (c *ScreenshotCapturer) captureLinux(ctx context.Context, outputPath string) (CaptureResult, error) {
 	tool, err := NormalizeScreenshotTool(c.Tool)
 	if err != nil {
 		return CaptureResult{}, err
