@@ -11,7 +11,8 @@ The built-in **Behavioral Interview Tutor** practices spoken interview answers
 and provides STAR-based feedback.
 
 - **Push-to-talk:** press Space to record, Space again to stop (`parecord`,
-  16 kHz mono WAV), hear the reply through `mpv`.
+  16 kHz mono WAV), hear the reply through `mpv`. Press Space while the reply
+  is speaking to stop the audio.
 - **Vision context:** when a profile has `capture_screen: true`, a screenshot
   is taken right after you stop speaking and attached to that turn as a base64
   image.
@@ -86,7 +87,8 @@ export OPENROUTER_API_KEY="sk-or-..."
    Design Tutor. `--profile NAME` highlights that tutor initially.
 3. Press **Space** to start recording and explain your design.
 4. Press **Space** again to stop. The tutor captures the screen, transcribes
-   your speech, asks the vision model, and speaks the reply.
+   your speech, asks the vision model, and speaks the reply. Press **Space**
+   while it is speaking to stop the audio and return to ready.
 5. Repeat. Use **↑/↓** to scroll. Press **Q** or **Ctrl+C** to exit and save
    the transcript.
 
@@ -130,8 +132,8 @@ Press Enter to speak (Ctrl+C to exit)…
 
 ## How a turn works
 
-The text interface uses Enter for the same push-to-talk actions as Space in the
-dashboard.
+The text interface uses Enter to start and stop recording; in the dashboard,
+Space also stops a reply that is still speaking (or being synthesized).
 
 1. Pressing Enter starts `parecord`:
    ```text

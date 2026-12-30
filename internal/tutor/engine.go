@@ -414,10 +414,33 @@ func (e *Engine) handleTurn(ctx context.Context) {
 	)
 	e.printf("Tutor: %s\n", reply)
 
+	speechCtx, cancelSpeech := context.WithCancel(ctx)
+	defer cancelSpeech()
+	if e.opts.Commands != nil {
+		// A command while speaking (Space in the dashboard) stops the spoken
+		// reply instead of waiting for synthesis and playback to finish.
+		stopWatch := make(chan struct{})
+		watchDone := make(chan struct{})
+		go func() {
+			defer close(watchDone)
+			select {
+			case _, ok := <-e.opts.Commands:
+				if ok {
+					cancelSpeech()
+				}
+			case <-stopWatch:
+			case <-ctx.Done():
+			}
+		}()
+		defer func() {
+			close(stopWatch)
+			<-watchDone
+		}()
+	}
 	e.emit("status", "speaking")
 	e.printf("Speaking with %s…\n", e.opts.Profile.TTSModel)
 	ttsStarted := time.Now()
-	audio, err := e.opts.Client.Speak(ctx, openrouter.SpeechRequest{
+	audio, err := e.opts.Client.Speak(speechCtx, openrouter.SpeechRequest{
 		Model:        e.opts.Profile.TTSModel,
 		Text:         reply,
 		Voice:        e.opts.Profile.Voice,
@@ -425,10 +448,13 @@ func (e *Engine) handleTurn(ctx context.Context) {
 		PromptDriven: e.opts.Profile.PromptDrivenTTS(),
 	})
 	if err != nil {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || speechCtx.Err() != nil {
 			return
 		}
 		e.warnf("speech synthesis failed: %v", err)
+		return
+	}
+	if speechCtx.Err() != nil {
 		return
 	}
 	e.printf("Playing audio (synthesized in %s)…\n", time.Since(ttsStarted).Round(100*time.Millisecond))
@@ -437,10 +463,10 @@ func (e *Engine) handleTurn(ctx context.Context) {
 		e.warnf("could not write reply audio: %v", err)
 		return
 	}
-	playErr := e.opts.Player.Play(ctx, mp3Path)
+	playErr := e.opts.Player.Play(speechCtx, mp3Path)
 	_ = os.Remove(mp3Path)
 	if playErr != nil {
-		if ctx.Err() != nil {
+		if ctx.Err() != nil || speechCtx.Err() != nil {
 			return
 		}
 		e.warnf("audio playback failed: %v", playErr)

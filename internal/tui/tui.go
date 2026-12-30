@@ -134,7 +134,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.status = "saving"
 			m.cancel()
 		case " ", "space":
-			if !m.closing && !m.pending && (m.status == "ready" || m.status == "recording") {
+			if !m.closing && !m.pending && (m.status == "ready" || m.status == "recording" || m.status == "speaking") {
 				select {
 				case m.commands <- struct{}{}:
 					m.pending = true
@@ -235,5 +235,5 @@ func (m model) View() string {
 		ansi.Truncate("Screen capture: "+screen+" ("+m.captureBackend+")  |  Audio: "+m.audio, width, "") + "\n" +
 		strings.Join(body, "\n") + "\n" +
 		ansi.Truncate("Status: "+m.status, width, "") + "\n" +
-		ansi.Truncate("Space record/stop  ↑↓ scroll  Q quit", width, "")
+		ansi.Truncate("Space record/stop (stops speech)  ↑↓ scroll  Q quit", width, "")
 }

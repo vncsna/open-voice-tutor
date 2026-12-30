@@ -120,6 +120,18 @@ func (f *fakePlayer) Play(ctx context.Context, path string) error {
 	return f.err
 }
 
+type blockingPlayer struct {
+	started  chan struct{}
+	canceled chan struct{}
+}
+
+func (p *blockingPlayer) Play(ctx context.Context, path string) error {
+	close(p.started)
+	<-ctx.Done()
+	close(p.canceled)
+	return ctx.Err()
+}
+
 type fakeCapturer struct {
 	calls   int
 	paths   []string
@@ -431,6 +443,110 @@ func TestCommandModeEmitsProgressAndSaves(t *testing.T) {
 	if h.engine.TranscriptPath() == "" {
 		t.Fatal("missing transcript path")
 	}
+}
+
+func TestCommandStopsSpeakingPlayback(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	commands := make(chan struct{}, 4)
+	commands <- struct{}{} // start recording
+	commands <- struct{}{} // stop recording
+	player := &blockingPlayer{started: make(chan struct{}), canceled: make(chan struct{})}
+	ready := 0
+	h := newHarness(t, nil, func(o *Options) {
+		o.Commands = commands
+		o.Player = player
+		o.Observe = func(e Event) {
+			if e.Kind == "status" && e.Text == "ready" {
+				ready++
+				if ready == 2 {
+					cancel()
+				}
+			}
+		}
+	})
+	done := make(chan error, 1)
+	go func() { done <- h.engine.Run(ctx) }()
+
+	select {
+	case <-player.started:
+	case <-time.After(2 * time.Second):
+		t.Fatal("engine never started playback")
+	}
+	commands <- struct{}{} // stop speaking
+	select {
+	case <-player.canceled:
+	case <-time.After(2 * time.Second):
+		t.Fatal("speaking playback was not stopped")
+	}
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not return after stopping playback")
+	}
+	if h.stderr.Len() != 0 {
+		t.Errorf("stopping playback should not report an error: %s", h.stderr.String())
+	}
+	if !strings.Contains(h.readTranscript(t), "> default reply") {
+		t.Error("interrupted reply should still be saved")
+	}
+	h.assertTempClean(t)
+}
+
+func TestCommandStopsSpeechSynthesis(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	commands := make(chan struct{}, 4)
+	commands <- struct{}{} // start recording
+	commands <- struct{}{} // stop recording
+	speakStarted := make(chan struct{})
+	ready := 0
+	h := newHarness(t, nil, func(o *Options) {
+		o.Commands = commands
+		o.Observe = func(e Event) {
+			if e.Kind == "status" && e.Text == "ready" {
+				ready++
+				if ready == 2 {
+					cancel()
+				}
+			}
+		}
+	})
+	h.client.speakFn = func(ctx context.Context, in openrouter.SpeechRequest) ([]byte, error) {
+		close(speakStarted)
+		<-ctx.Done()
+		return nil, ctx.Err()
+	}
+	done := make(chan error, 1)
+	go func() { done <- h.engine.Run(ctx) }()
+
+	select {
+	case <-speakStarted:
+	case <-time.After(2 * time.Second):
+		t.Fatal("engine never started speech synthesis")
+	}
+	commands <- struct{}{} // stop speaking
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Run did not return after stopping speech synthesis")
+	}
+	if len(h.player.played) != 0 {
+		t.Error("stopped speech should not be played")
+	}
+	if h.stderr.Len() != 0 {
+		t.Errorf("stopping speech should not report an error: %s", h.stderr.String())
+	}
+	if !strings.Contains(h.readTranscript(t), "> default reply") {
+		t.Error("reply should still be saved when speech is stopped")
+	}
+	h.assertTempClean(t)
 }
 
 func TestRunMultiTurnKeepsHistoryTextOnly(t *testing.T) {

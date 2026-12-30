@@ -42,7 +42,7 @@ make run
 ## Using the tutor
 
 1. Select a tutor with **↑/↓**, then press **Enter**.
-2. Press **Space** to record and **Space** again to stop. The tutor replies aloud.
+2. Press **Space** to record and **Space** again to stop. The tutor replies aloud; press **Space** while it is speaking to stop the audio.
 3. Scroll with **↑/↓**. Press **Q** or **Ctrl+C** to save the session and exit.
 
 For DSA practice, select DSA Tutor (profile ID `dsa`) and describe your problem and approach aloud. All tutors capture the screen by default. Use `make run ARGS="--no-capture-screen"` for voice-only practice.

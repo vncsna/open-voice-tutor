@@ -56,3 +56,19 @@ func TestNoRecordingWhileProcessing(t *testing.T) {
 		t.Fatal("unexpected recording request")
 	}
 }
+
+func TestSpaceStopsSpeaking(t *testing.T) {
+	commands := make(chan struct{}, 1)
+	m := model{width: 80, height: 9, status: "speaking", commands: commands}
+	next, _ := m.Update(tea.KeyMsg{Type: tea.KeySpace})
+	m = next.(model)
+	if len(commands) != 1 || !m.pending {
+		t.Fatal("space during speaking should request stop")
+	}
+	<-commands
+	next, _ = m.Update(tutor.Event{Kind: "status", Text: "ready"})
+	m = next.(model)
+	if m.pending || m.status != "ready" {
+		t.Fatal("ready status should clear the pending stop")
+	}
+}
